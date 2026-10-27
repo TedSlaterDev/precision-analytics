@@ -10,10 +10,15 @@ use OrchardGrove\PrecisionAnalytics\Settings\Options;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Optional client-side events: outbound-link clicks and file downloads, sent as
- * GA4 events via gtag(). Off by default and guarded by `typeof gtag` so it is a
- * no-op for unsampled visitors. Note: GA4 Enhanced Measurement may already track
- * these — enable only one to avoid double counting.
+ * Optional client-side events, sent as GA4 events via gtag(), off by default
+ * and guarded by `typeof gtag` so they are a no-op for unsampled visitors:
+ * - outbound-link clicks and file downloads (events.enabled) — GA4 Enhanced
+ *   Measurement may already track these; enable only one to avoid double
+ *   counting;
+ * - scroll depth (events.scroll_depth, a switch of its own): scroll_depth at
+ *   25, 50, 75 and 100% of the page, as MonsterInsights' scroll tracking sent
+ *   it, so a "Percentage" custom dimension carries on. Enhanced Measurement's
+ *   own scroll event marks only 90%.
  */
 final class Events implements ModuleInterface {
 
@@ -32,8 +37,12 @@ final class Events implements ModuleInterface {
 			return;
 		}
 
-		$outbound  = $this->options->bool( 'events.outbound_links' );
-		$downloads = $this->options->bool( 'events.file_downloads' );
+		$links     = $this->options->bool( 'events.enabled' );
+		$outbound  = $links && $this->options->bool( 'events.outbound_links' );
+		$downloads = $links && $this->options->bool( 'events.file_downloads' );
+		if ( $this->options->bool( 'events.scroll_depth' ) ) {
+			wp_print_inline_script_tag( self::scrollScript(), [ 'id' => 'precision-analytics-scroll' ] );
+		}
 		if ( ! $outbound && ! $downloads ) {
 			return;
 		}
@@ -53,5 +62,26 @@ final class Events implements ModuleInterface {
 			. '},true);})();';
 
 		wp_print_inline_script_tag( $js, [ 'id' => 'precision-analytics-events' ] );
+	}
+
+	/**
+	 * The scroll depth script (pure; tested in node): as a reader scrolls,
+	 * each of 25, 50, 75 and 100% of the page — its height measured again
+	 * each time, as it can grow — sends one scroll_depth event with
+	 * percentage "25%"… (text, as MonsterInsights sent it), scroll_timing
+	 * (ms since the page loaded) and non_interaction. A mark counts once the
+	 * bottom of the window passes it (100%: within 5 px of the end). Checked
+	 * at once on a scroll, then again half a second later; nothing until
+	 * the reader scrolls, so a page that fits the screen sends nothing.
+	 */
+	public static function scrollScript(): string {
+		return '(function(){if(typeof gtag!=="function")return;var t0=Date.now(),sent={},marks=[25,50,75,100],busy=0,d=document;'
+			. 'function check(){var r=d.documentElement,b=d.body,h=Math.max(r.scrollHeight,r.offsetHeight,b?b.scrollHeight:0,b?b.offsetHeight:0),'
+			. 'y=(window.pageYOffset||r.scrollTop||0)+(window.innerHeight||r.clientHeight||0);'
+			. 'for(var i=0;i<marks.length;i++){var m=marks[i];if(sent[m]||y<(m===100?h-5:Math.floor(h*m/100)))continue;'
+			. 'sent[m]=1;gtag("event","scroll_depth",{percentage:m+"%",scroll_timing:Date.now()-t0,non_interaction:true});}'
+			. 'if(sent[100])window.removeEventListener("scroll",on);}'
+			. 'function on(){if(busy)return;busy=1;check();setTimeout(function(){busy=0;check();},500);}'
+			. 'window.addEventListener("scroll",on,{passive:true});})();';
 	}
 }

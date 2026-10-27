@@ -41,6 +41,15 @@ final class ReportsCacheTest extends TestCase {
 			}
 		);
 		Functions\when( 'sanitize_key' )->alias( static fn( $key ) => strtolower( (string) $key ) );
+		// DataApiClient's back-off state.
+		Functions\when( 'get_transient' )->alias( fn( $name ) => $this->store[ '_t_' . $name ] ?? false );
+		Functions\when( 'set_transient' )->alias(
+			function ( $name, $value ) {
+				$this->store[ '_t_' . $name ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'delete_transient' )->justReturn( true );
 	}
 
 	private function reports( mixed $httpResult, string $watch_signature = '' ): Reports {
@@ -215,9 +224,15 @@ final class ReportsCacheTest extends TestCase {
 		$this->assertSame( '7d', Reports::canonicalWindow( '' ) );
 		$this->assertSame( '1h', Reports::canonicalWindow( '0h' ) );
 		$this->assertSame( '30d', Reports::canonicalWindow( '30D' ) );
+		$this->assertSame( '720h', Reports::canonicalWindow( '1000000h' ), 'Hour windows stop at 30 days (each hour is a filter value).' );
+		$this->assertSame( '730d', Reports::canonicalWindow( '99999d' ) );
+		$this->assertSame( '7d', Reports::canonicalWindow( '99999999999999999999h' ), 'Too long to be a number: the default.' );
+		$start = microtime( true );
+		$this->assertCount( Reports::MAX_HOURS, Reports::lastHours( 1000000 ) );
+		$this->assertLessThan( 1.0, microtime( true ) - $start, 'However big the window asked for.' );
 	}
 
-	public function testNonDefaultWindowIsRegisteredForTheCron(): void {
+	public function testEveryWindowReadIsRegisteredForTheCron(): void {
 		$this->store[ Cache::OPTION ] = [
 			'pop:48h' => [ 'data' => [], 'fetched' => time() ],
 			'pop:12h' => [ 'data' => [], 'fetched' => time() ],
@@ -226,15 +241,21 @@ final class ReportsCacheTest extends TestCase {
 
 		$reports = $this->reports( $this->okResponse() );
 
-		$reports->popularPosts( '48H' );          // Non-default window → registered, normalized.
-		$reports->popularPosts( '12h' );          // Default window → not registered.
-		$reports->popularPosts( '7d', 5, 'post' ); // post_type is a read-time filter → no extra registration.
-		$reports->popularPosts( 'junk' );         // Unparseable → canonicalizes to the default 7d → not registered.
+		$reports->popularPosts( '48H' );          // Registered, normalized.
+		$reports->popularPosts( '12h' );          // Defaults too: the cron refreshes only what is read.
+		$reports->popularPosts( '7d', 5, 'post' ); // post_type is a read-time filter.
+		$reports->popularPosts( 'junk' );         // Canonicalizes to 7d: no second entry.
 
-		$this->assertSame( [ '48h' ], SignatureRegistry::all() );
+		$this->assertSame( [ '48h', '12h', '7d' ], SignatureRegistry::all() );
 		$this->assertSame( 0, $this->httpCalls ); // All served from cache.
 	}
 
+	public function testSummaryRecordsThatItWasRead(): void {
+		$this->store[ Cache::OPTION ] = [ 'summary:28d' => [ 'data' => [], 'fetched' => time() ] ];
+		$this->reports( $this->okResponse() )->summary();
+		$this->assertGreaterThan( time() - 5, (int) $this->store[ Reports::SUMMARY_READ_OPTION ] );
+		$this->assertSame( 0, $this->httpCalls );
+	}
 	public function testPostTypeVariantsShareOneCacheEntryAndOneFetch(): void {
 		Functions\when( 'get_post' )->justReturn( null );
 		$reports = $this->reports( $this->okResponse() );
@@ -263,21 +284,33 @@ final class ReportsCacheTest extends TestCase {
 		Functions\when( 'wp_timezone' )->justReturn( new \DateTimeZone( 'UTC' ) );
 	}
 
-	public function testSyncAllRefreshesRegisteredWindows(): void {
+	public function testSyncAllRefreshesOnlyWhatIsRead(): void {
 		$this->configure();
-		$this->store[ SignatureRegistry::OPTION ] = [
-			'48h' => [ 'window' => '48h', 'served' => time() ],
-		];
+		$this->store[ SignatureRegistry::OPTION ]   = [ '48h' => [ 'window' => '48h', 'served' => time() ] ];
+		$this->store[ Reports::SUMMARY_READ_OPTION ] = time();
+		$this->store[ Cache::OPTION ]                = [ 'pop:7d' => [ 'data' => [], 'fetched' => time() - 999 ] ]; // Nothing reads it now.
 
 		$reports = $this->reports( $this->okResponse() );
 		$reports->syncAll();
 
-		// summary + 4 default windows + 1 registered window = 6 API calls.
-		$this->assertSame( 6, $this->httpCalls );
+		// The summary (read this week) + the one window read = 2 API calls.
+		$this->assertSame( 2, $this->httpCalls );
 		$this->assertArrayHasKey( 'pop:48h', $this->store[ Cache::OPTION ] );
+		$this->assertArrayNotHasKey( 'pop:7d', $this->store[ Cache::OPTION ], 'A copy nobody reads is dropped.' );
 	}
 
-	public function testSyncAllPrunesStaleWindowsInsteadOfFetchingThem(): void {
+	public function testSyncAllSkipsASummaryNobodyReadThisWeek(): void {
+		$this->configure();
+		$this->store[ SignatureRegistry::OPTION ]   = [ '48h' => [ 'window' => '48h', 'served' => time() ] ];
+		$this->store[ Reports::SUMMARY_READ_OPTION ] = time() - 8 * 86400; // Read 8 days ago.
+
+		$this->reports( $this->okResponse() )->syncAll();
+
+		$this->assertSame( 1, $this->httpCalls, 'Only the window that was read; it proves access too.' );
+		$this->assertArrayNotHasKey( 'summary:28d', $this->store[ Cache::OPTION ] );
+	}
+
+	public function testSyncAllWithNothingReadStillProvesAccess(): void {
 		$this->configure();
 		$this->store[ SignatureRegistry::OPTION ] = [
 			'48h' => [ 'window' => '48h', 'served' => time() - 999999 ], // > 1 week stale.
@@ -286,24 +319,80 @@ final class ReportsCacheTest extends TestCase {
 		$reports = $this->reports( $this->okResponse() );
 		$reports->syncAll();
 
-		// The stale window was pruned, not fetched: summary + 4 defaults only.
-		$this->assertSame( 5, $this->httpCalls );
+		// The stale window was pruned, not fetched; one minimal request keeps "Connected" honest.
+		$this->assertSame( 1, $this->httpCalls );
 		$this->assertArrayNotHasKey( '48h', $this->store[ SignatureRegistry::OPTION ] );
-		$this->assertArrayNotHasKey( 'pop:48h', $this->store[ Cache::OPTION ] );
+		$this->assertArrayNotHasKey( 'pop:48h', $this->store[ Cache::OPTION ] ?? [] );
+		$this->assertSame( $reports->accessFingerprint(), $this->store[ Reports::VERIFIED_OPTION ] ?? null );
 	}
 
-	public function testSyncAllDedupesRegistryEntriesThatCanonicalizeToDefaults(): void {
+	public function testSyncAllDedupesRegistryEntriesThatCanonicalizeToOneWindow(): void {
 		$this->configure();
-		// Legacy/corrupt registry rows that normalize into an already-synced window.
-		$this->store[ SignatureRegistry::OPTION ] = [
-			'junk' => [ 'window' => 'junk', 'served' => time() ], // → 7d (default).
-			'12h'  => [ 'window' => '12h', 'served' => time() ],  // Already a default.
+		$this->store[ SignatureRegistry::OPTION ]   = [
+			'junk' => [ 'window' => 'junk', 'served' => time() ], // → 7d.
+			'7d'   => [ 'window' => '7d', 'served' => time() ],
+			'12h'  => [ 'window' => '12h', 'served' => time() ],
 		];
+		$this->store[ Reports::SUMMARY_READ_OPTION ] = time();
 
 		$reports = $this->reports( $this->okResponse() );
 		$reports->syncAll();
 
-		// No duplicate fetches: summary + the 4 default windows only.
-		$this->assertSame( 5, $this->httpCalls );
+		// No duplicate fetches: summary + 7d + 12h.
+		$this->assertSame( 3, $this->httpCalls );
+	}
+
+	public function testHourWindowsFollowThePropertysClockOnceGoogleHasNamedIt(): void {
+		$this->configure();
+		$tz       = new \DateTimeZone( 'Asia/Tokyo' );
+		$reports  = $this->reports( $this->okResponse() );
+		$requests = [];
+		Functions\when( 'wp_remote_post' )->alias(
+			function ( $url, $args ) use ( &$requests ) {
+				$requests[] = json_decode( $args['body'], true );
+				return [ 'response' => [ 'code' => 200 ], 'body' => (string) json_encode( [ 'rows' => [], 'metadata' => [ 'timeZone' => 'Asia/Tokyo' ] ] ) ];
+			}
+		);
+		$reports->refreshPopularPosts( '12h' );
+		$first = static fn( $r ) => $r['dimensionFilter']['andGroup']['expressions'][0]['filter']['inListFilter']['values'][0];
+		$this->assertCount( 2, $requests, 'Asked on the site\'s clock, told the property keeps another: asked again on its clock.' );
+		$this->assertSame( gmdate( 'YmdH' ), $first( $requests[0] ) );
+		$this->assertSame( ( new \DateTimeImmutable( 'now', $tz ) )->format( 'YmdH' ), $first( $requests[1] ), 'GA4 labels hours in the property\'s zone.' );
+		$this->assertSame( 'Asia/Tokyo', $this->store[ Reports::TIME_ZONE_OPTION ] ?? null, 'Remembered from the reply…' );
+		$reports->refreshPopularPosts( '24h' );
+		$this->assertCount( 3, $requests, '…so the next window is right first time.' );
+		$this->assertTrue( $reports->isVerified(), 'A synced window proves access too.' );
+
+		Reports::noteTimeZone( [ 'metadata' => [ 'timeZone' => 'Not/AZone' ] ] );
+		$this->assertSame( 'Asia/Tokyo', $this->store[ Reports::TIME_ZONE_OPTION ], 'A name PHP doesn\'t know is ignored.' );
+	}
+
+	public function testAWindowsOwnFailureDoesNotWithdrawTheProof(): void {
+		$this->configure();
+		$reports                               = $this->reports( [ 'response' => [ 'code' => 400 ], 'body' => (string) json_encode( [ 'error' => [ 'code' => 400, 'status' => 'INVALID_ARGUMENT', 'message' => 'Field customEvent:post_id is not a valid dimension.' ] ] ) ] );
+		$this->store[ Reports::VERIFIED_OPTION ] = $reports->accessFingerprint();
+		$reports->refreshPopularPosts( '7d' );
+		$this->assertTrue( $reports->isVerified(), 'An unregistered custom dimension is not a lost key.' );
+	}
+
+	public function testHourWindowsAskOnlyForTheirHours(): void {
+		$this->configure();
+		$reports  = $this->reports( $this->okResponse() );
+		$requests = [];
+		Functions\when( 'wp_remote_post' )->alias(
+			function ( $url, $args ) use ( &$requests ) {
+				$requests[] = json_decode( $args['body'], true );
+				return $this->okResponse();
+			}
+		);
+		$reports->refreshPopularPosts( '12h' );
+		$request = end( $requests );
+		$this->assertSame( [ 'customEvent:post_id' ], array_column( $request['dimensions'], 'name' ), 'One row per post, no hour cells.' );
+		[ $hours, $host ] = $request['dimensionFilter']['andGroup']['expressions'];
+		$this->assertSame( 'dateHour', $hours['filter']['fieldName'] );
+		$this->assertCount( 12, $hours['filter']['inListFilter']['values'] );
+		$this->assertSame( gmdate( 'YmdH' ), $hours['filter']['inListFilter']['values'][0], 'Ending this hour, on the site\'s clock.' );
+		$this->assertSame( [ 'fieldName' => 'hostName', 'inListFilter' => [ 'values' => [ 'example.test', 'www.example.test', 'example-test.translate.goog', 'www-example-test.translate.goog' ] ] ], $host['filter'], 'The synced reports count only this site\'s hosts (the default).' );
+		$this->assertSame( Reports::MAX_RANKED, $request['limit'] );
 	}
 }

@@ -9,8 +9,10 @@ use OrchardGrove\PrecisionAnalytics\Settings\Options;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Dashboard summary widget: 28-day totals + the week's most-read posts, read
- * entirely from cache.
+ * Dashboard widget for editors and up: the Reports page's Live panel — active
+ * users in the last 30 minutes, the pages being read now, devices and
+ * countries. It loads after the dashboard does and refreshes every minute
+ * while it is on screen (viewers share Explorer's one-minute Live copy).
  */
 final class Widget implements ModuleInterface {
 
@@ -24,21 +26,40 @@ final class Widget implements ModuleInterface {
 			return;
 		}
 		add_action( 'wp_dashboard_setup', [ $this, 'add' ] );
+		add_action( 'admin_enqueue_scripts', [ $this, 'assets' ] );
 	}
 
 	public function add(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $this->visible() ) {
 			return;
 		}
 		wp_add_dashboard_widget(
 			'precision_analytics_widget',
-			__( 'Precision Analytics', 'precision-analytics' ),
+			__( 'Precision Analytics — Live', 'precision-analytics' ),
 			[ $this, 'render' ]
 		);
 	}
 
+	public function assets( string $hook ): void {
+		if ( 'index.php' === $hook && $this->visible() ) {
+			wp_enqueue_style( 'precision-analytics-admin', PRECISION_ANALYTICS_URL . 'assets/admin/admin.css', [], PRECISION_ANALYTICS_VERSION );
+		}
+	}
+
+	/**
+	 * Editors and up see it once GA4 is connected; before that, only
+	 * administrators (who can connect it) get the prompt.
+	 */
+	private function visible(): bool {
+		return current_user_can( ReportsPage::capability() ) && ( $this->reports->isConfigured() || current_user_can( 'manage_options' ) );
+	}
+
 	public function render(): void {
 		if ( ! $this->reports->isConfigured() ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				echo '<p>' . esc_html__( 'Google Analytics isn\'t connected yet.', 'precision-analytics' ) . '</p>';
+				return;
+			}
 			$url = admin_url( 'admin.php?page=precision-analytics&tab=reporting' );
 			printf(
 				'<p>%s</p>',
@@ -52,31 +73,7 @@ final class Widget implements ModuleInterface {
 			);
 			return;
 		}
-
-		$summary = $this->reports->summary();
-
-		echo '<ul class="pa-widget-stats">';
-		printf( '<li><strong>%s</strong> %s</li>', esc_html( number_format_i18n( $summary['totalUsers'] ) ), esc_html__( 'users (28d)', 'precision-analytics' ) );
-		printf( '<li><strong>%s</strong> %s</li>', esc_html( number_format_i18n( $summary['sessions'] ) ), esc_html__( 'sessions (28d)', 'precision-analytics' ) );
-		printf( '<li><strong>%s</strong> %s</li>', esc_html( number_format_i18n( $summary['screenPageViews'] ) ), esc_html__( 'views (28d)', 'precision-analytics' ) );
-		echo '</ul>';
-
-		$popular = $this->reports->popularPosts( '7d', 5 );
-		echo '<h3>' . esc_html__( 'Most read this week', 'precision-analytics' ) . '</h3>';
-		echo wp_kses_post( PopularPosts::render( $popular, [ 'show_views' => true ] ) );
-
-		$last = $this->reports->lastSync();
-		if ( $last > 0 ) {
-			printf(
-				'<p class="pa-widget-foot description">%s</p>',
-				esc_html(
-					sprintf(
-						/* translators: %s: human-readable time difference. */
-						__( 'Updated %s ago', 'precision-analytics' ),
-						human_time_diff( $last )
-					)
-				)
-			);
-		}
+		echo '<p id="pa-live-widget-status" class="pa-live-status pa-warn" role="status"></p><div id="pa-live-widget" class="pa-live-widget"><p class="description">' . esc_html__( 'Loading…', 'precision-analytics' ) . '</p></div>';
+		ReportsPage::liveScript( 'pa-live-widget', true, true );
 	}
 }

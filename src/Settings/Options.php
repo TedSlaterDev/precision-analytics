@@ -75,12 +75,53 @@ final class Options {
 				'oauth_client_secret'  => '',                 // Or PA_GA4_OAUTH_CLIENT_SECRET constant.
 				'sync_interval'        => 900,                // Seconds between cron syncs.
 				'widget_enabled'       => true,
+				'host_filter'          => true,                // Reports count only this site's hostname.
+			],
+			'clicks'     => [
+				// Outbound-click tracking for selected posts (the Clicks report).
+				'enabled'         => false,
+				'authors'         => '',  // User IDs, logins or nicenames, comma-separated.
+				'categories'      => '',  // Category slugs, comma-separated.
+				'tags'            => '',  // Tag slugs, comma-separated.
+				'ignore_domains'  => "facebook.com\nx.com\ntwitter.com\ntruthsocial.com\ngettr.com\nt.me\ntelegram.me\nlinkedin.com\npinterest.com\nreddit.com\nwhatsapp.com\nwa.me",
+				'count_logged_in' => false, // Staff clicks don't count by default.
+				'view_sample'     => 10,    // Count 1 in N page views of tracked posts (0 = no views/CTR).
+			],
+			'counter'    => [
+				// The site view counter: this site's own sampled count of post views.
+				'enabled' => false,
+				'rate'    => 100, // Count 1 in N views (1 = every view).
+			],
+			'reader'     => [
+				// Reader features: what's trending, from the site view counter.
+				'enabled'            => false, // Master switch: nothing shows until it is on.
+				'window_hours'       => 3,     // Trending = most views in the last N hours (1, 3, 6 or 24).
+				'count'              => 5,     // At most this many stories trend.
+				'floor_pct'          => 25,    // …each with at least this % of the top story's views.
+				'max_age_days'       => 7,     // Only stories published within this many days.
+				'exclude_authors'    => '',    // Usernames, slugs or IDs (e.g. sponsored posts).
+				'exclude_categories' => '',    // Category slugs.
+				'badge_single'       => true,  // TRENDING above the headline of a trending story.
+				'badge_cards'        => true,  // pa_trending_badge() prints on post cards.
+				'box_after_content'  => true,  // Trending Now box after the article text…
+				'box_where'          => '',    // …or moved before | prepend | append | after the element below.
+				'box_target'         => '',    // A CSS selector, e.g. #comments.
+				'box_404'            => true,  // …and on the 404 page.
+				'box_counts'         => false, // Show each story's view count in the boxes.
+				'reading_enabled'    => false, // "1,200+ reading now" (Google's live report).
+				'reading_min'        => 100,   // …only from this many readers up.
+				'author_enabled'     => true,  // The author's most read this week, after the article…
+				'author_where'       => '',    // …or moved before | prepend | append | after the element below.
+				'author_target'      => '',    // A CSS selector, e.g. .author-box.
+				'search_boost'       => false, // Trending matches first on search page 1.
+				'live_refresh'       => true,  // Cached pages ask /now once a view for what's trending now (off: as rendered).
 			],
 			'events'     => [
 				'enabled'        => false,
 				'outbound_links' => true,
 				'file_downloads' => true,
 				'download_exts'  => 'pdf,doc,docx,xls,xlsx,ppt,pptx,zip,csv,mp3,mp4',
+				'scroll_depth'   => false,
 			],
 			'advanced'   => [
 				'delete_data_on_uninstall' => false,

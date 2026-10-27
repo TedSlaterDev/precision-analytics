@@ -6,6 +6,7 @@ namespace OrchardGrove\PrecisionAnalytics\Tests;
 use Brain\Monkey;
 use Brain\Monkey\Functions;
 use OrchardGrove\PrecisionAnalytics\Plugin;
+use OrchardGrove\PrecisionAnalytics\Reporting\Auth\ServiceAccountKey;
 use OrchardGrove\PrecisionAnalytics\Reporting\Sync;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
 use OrchardGrove\PrecisionAnalytics\Settings\SettingsPage;
@@ -73,14 +74,15 @@ final class EarlyTranslationTest extends TestCase {
 		Functions\when( 'wp_next_scheduled' )->justReturn( false );
 		Functions\when( 'wp_schedule_event' )->justReturn( true );
 		Functions\when( 'wp_clear_scheduled_hook' )->justReturn( 0 );
-		// get_option() returns [] (see setUp), so the stored version never matches
-		// PRECISION_ANALYTICS_VERSION and the reschedule + Cache::clear branch runs.
+		// No stored version, so the version-change branch runs — with a pre-0.7.0
+		// plain key stored that isn't usable, whose validation error is translated.
+		Functions\when( 'get_option' )->alias( static fn( $name, $default = false ) => Options::OPTION === $name ? [ 'reporting' => [ 'service_account_json' => '{"not":"a key"}' ] ] : [] );
 
 		// Plugin is a process-wide singleton with a booted flag — start fresh.
 		( new \ReflectionProperty( Plugin::class, 'instance' ) )->setValue( null, null ); // Private props are accessible via reflection since PHP 8.1.
 
 		Plugin::instance()->boot();
-		$this->addToAssertionCount( 1 );
+		$this->assertNotFalse( has_action( 'init' ), 'Legacy-key sealing (and the textdomain) wait for init.' );
 	}
 
 	public function testCronScheduleLabelIsNotTranslatedBeforeInit(): void {
@@ -91,6 +93,8 @@ final class EarlyTranslationTest extends TestCase {
 
 		$this->assertSame( 'Precision Analytics sync interval', $schedules[ Sync::SCHEDULE ]['display'] );
 		$this->assertSame( 900, $schedules[ Sync::SCHEDULE ]['interval'] );
+		$this->assertSame( 300, $schedules[ Sync::TALLY_SCHEDULE ]['interval'], 'The live tally: inside Realtime\'s 30-minute window even when cron runs late.' );
+		$this->assertSame( 'Every 5 minutes (Precision Analytics)', $schedules[ Sync::TALLY_SCHEDULE ]['display'] );
 	}
 
 	public function testCronScheduleLabelIsTranslatedAfterInit(): void {

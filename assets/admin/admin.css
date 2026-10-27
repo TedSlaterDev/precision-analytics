@@ -175,6 +175,24 @@
 }
 .pa-callout strong { color: #2c4f22; }
 
+/* Section headings inside a settings tab (Advanced, General, Reporting) */
+.pa-card .form-table tr.pa-section { border-top: 2px solid #dcdcde; }
+.pa-card .form-table tr.pa-section:first-child { border-top: none; }
+.pa-card .form-table tr.pa-section td { padding: 1.25rem 0 0.25rem; }
+.pa-card .form-table tr.pa-section:first-child td { padding-top: 0.25rem; }
+.pa-section h2 {
+	margin: 0 0 0.3rem;
+	font-size: 1.05rem;
+	color: #2c4f22;
+}
+.pa-section .description { margin: 0; }
+.pa-section:target h2 { text-decoration: underline; text-decoration-color: #5b8c3e; text-underline-offset: 4px; }
+.pa-toc {
+	margin: 0 0 0.5rem;
+	font-size: 0.9rem;
+}
+.pa-toc a { color: #4b7a3f; }
+
 .pa-roles,
 .pa-register-helper { margin-top: 0.25rem; }
 .pa-param {
@@ -216,4 +234,268 @@
 	.pa-sidebar { flex-basis: auto; width: 100%; }
 }
 
+.pa-warn { color: #b32d2e; }
+.pa-live-status:empty { margin: 0; } /* Collapsed, not hidden: a live region must exist before it speaks. */
+
+/* ---------- Clicks report ---------- */
+.pa-subtabs { display: flex; gap: 1.25rem; margin: -0.25rem 0 1rem; border-bottom: 1px solid #dcdcde; }
+.pa-subtab {
+	padding: 0.5rem 0.1rem;
+	margin-bottom: -1px;
+	border-bottom: 2px solid transparent;
+	color: #50575e;
+	font-weight: 500;
+	text-decoration: none;
+}
+.pa-subtab:hover { color: #1d2327; }
+.pa-subtab.is-active { color: #2c4f22; border-bottom-color: #5b8c3e; font-weight: 600; }
+.pa-subtab:focus { outline: none; box-shadow: 0 0 0 2px rgba(91, 140, 62, 0.35); border-radius: 2px; }
+.pa-click-filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.75rem;
+	margin: 0 0 1rem;
+}
+.pa-click-filters .description { flex-basis: 100%; margin: 0; }
+.pa-click-total { font-size: 0.95rem; color: #50575e; margin: 0 0 1rem; }
+.pa-click-total strong { font-size: 1.6rem; color: #2c4f22; margin-right: 0.25rem; }
+.pa-click-range { display: block; margin-top: 0.25rem; font-size: 0.85rem; }
+.pa-click-cols,
+.pa-click-nums { display: flex; flex: 0 0 auto; gap: 0.5rem; }
+.pa-click-cols { justify-content: space-between; align-items: flex-end; gap: 1rem; padding: 0 0.5rem 0.35rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #646970; }
+.pa-click-sortname { flex: 1 1 auto; padding-left: 1.05rem; } /* Lines up with the names, past each row's ▸. */
+.pa-click-cols a { color: inherit; text-decoration: none; }
+.pa-click-cols a:hover,
+.pa-click-cols a:focus,
+.pa-click-cols a.is-sorted { color: #1d2327; }
+.pa-click-cols a:hover { text-decoration: underline; }
+.pa-sort-arrow { margin-left: 0.25rem; font-size: 0.65rem; color: #5b8c3e; }
+.pa-click-nums > a,
+.pa-click-nums > span { width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; color: #50575e; }
+.pa-click-cols .pa-click-nums > a { color: #646970; }
+.pa-click-cols .pa-click-nums > a:hover,
+.pa-click-cols .pa-click-nums > a.is-sorted { color: #1d2327; }
+.pa-click-nums > .pa-click-n { color: #2c4f22; }
+@media (max-width: 600px) {
+	.pa-click-nums > a,
+	.pa-click-nums > span { width: 4rem; }
+}
+.pa-click-list { border-top: 1px solid #f0f0f1; }
+.pa-click-row { border-bottom: 1px solid #f0f0f1; }
+.pa-click-row > summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.65rem 0.5rem;
+	cursor: pointer;
+	list-style: none;
+}
+.pa-click-row > summary::-webkit-details-marker { display: none; }
+.pa-click-row > summary::before {
+	content: "\25B8";
+	color: #5b8c3e;
+	margin-right: 0.35rem;
+	transition: transform 0.15s ease;
+}
+.pa-click-row[open] > summary::before { transform: rotate(90deg); }
+.pa-click-row > summary:hover { background: #f6f7f7; }
+.pa-click-row > summary:focus-visible { outline: 2px solid #5b8c3e; outline-offset: -2px; }
+.pa-click-name { flex: 1 1 auto; min-width: 0; font-weight: 600; color: #1d2327; }
+.pa-click-meta { font-weight: 400; color: #646970; font-size: 0.85rem; margin-left: 0.4rem; }
+.pa-click-n { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 600; color: #2c4f22; }
+.pa-click-sub { padding: 0.25rem 0.5rem 0.75rem 1.75rem; }
+.pa-click-actions { margin: 0 0 0.4rem; font-size: 0.85rem; }
+.pa-click-link {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.3rem 0;
+	border-top: 1px dashed #f0f0f1;
+}
+.pa-click-link a {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 0.82rem;
+}
+.pa-click-link .pa-click-n { font-weight: 500; color: #50575e; }
+
+/* Reporting → guided service-account setup. */
+.pa-ok { color: #2c4f22; }
+.pa-setup {
+	border: 1px solid #dcdcde;
+	border-radius: 8px;
+	background: #fff;
+	padding: 1rem 1.25rem;
+}
+.pa-setup-status { margin: 0 0 0.75rem; color: #50575e; }
+.pa-setup-status.is-ok { color: #2c4f22; font-weight: 600; }
+.pa-setup-status .dashicons { vertical-align: text-bottom; }
+.pa-steps { counter-reset: pa-step; list-style: none; margin: 0; padding: 0; }
+.pa-step {
+	counter-increment: pa-step;
+	position: relative;
+	padding: 0.75rem 0 0.75rem 2.6rem;
+	border-top: 1px solid #f0f0f1;
+	margin: 0;
+}
+.pa-step::before {
+	content: counter(pa-step);
+	position: absolute;
+	left: 0;
+	top: 0.7rem;
+	width: 1.7rem;
+	height: 1.7rem;
+	border-radius: 50%;
+	background: #f0f0f1;
+	color: #1d2327;
+	font-weight: 600;
+	line-height: 1.7rem;
+	text-align: center;
+}
+.pa-step.is-done::before { content: "\2713"; background: #5b8c3e; color: #fff; }
+.pa-step > details > summary { cursor: pointer; }
+.pa-step-note { color: #646970; font-weight: 400; font-size: 0.85rem; margin-left: 0.35rem; }
+.pa-step p { margin: 0.5rem 0; }
+.pa-substeps { margin: 0.5rem 0 0.5rem 1.2rem; list-style: decimal; }
+.pa-substeps li { margin: 0.3rem 0; }
+.pa-copy-row code { font-size: 0.85rem; padding: 0.2rem 0.4rem; word-break: break-all; }
+.pa-paste > summary { cursor: pointer; color: #2271b1; font-size: 0.85rem; }
+.pa-setup-steps > summary { cursor: pointer; margin: 0.25rem 0 0.5rem; font-weight: 600; color: #1d2327; }
+.pa-setup-steps > summary:hover { color: #2c4f22; }
+.pa-setup-steps[open] > summary { margin-bottom: 0.75rem; }
+
+/* Shortcode builder */
+.pa-sc-h { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
+.pa-sc-copyrow textarea { margin-bottom: 0.4rem; resize: vertical; font-size: 13px; }
+.pa-sc-copyrow #pa-sc-copy-out { margin-left: 0.5rem; color: #2c4f22; }
+.pa-sc-preview-wrap .pa-range { margin-bottom: 0.75rem; }
+.pa-sc-stage { padding: 16px; border: 1px dashed #c3c4c7; border-radius: 6px; background: #fff; }
+.pa-sc-preview { transition: opacity 0.15s; }
+.pa-sc-preview[aria-busy="true"] { opacity: 0.55; }
+.pa-sc-preview .pa-trending { margin: 0; }
+
+/* Attributes: the check with Google Analytics */
+#pa-dimcheck[aria-busy="true"] { opacity: 0.55; }
+.pa-dimcheck td { vertical-align: top; }
+.pa-dimcheck-state { display: flex; gap: 0.4rem; align-items: flex-start; }
+.pa-dimcheck-state .dashicons { flex: 0 0 auto; font-size: 18px; width: 18px; height: 18px; margin-top: 1px; }
+.pa-dimcheck-state.is-ok .dashicons { color: #5b8c3e; }
+.pa-dimcheck-state.is-warn .dashicons { color: #b26200; }
+.pa-dimcheck-state.is-bad .dashicons { color: #b32d2e; }
+.pa-dimcheck-state.is-info .dashicons,
+.pa-dimcheck-state.is-off .dashicons { color: #8c8f94; }
+.pa-dimcheck-off td { color: #646970; }
+.pa-dimcheck-when .button-link { margin-left: 0.25rem; }
+.pa-paste textarea { margin-top: 0.4rem; }
+#pa-sa-props { max-width: 100%; margin-left: 0.25rem; }
+
+/* ---------- Reports ---------- */
+.pa-range,
+.pa-source { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 1rem; }
+.pa-range a,
+.pa-source a {
+	padding: 0.3rem 0.75rem;
+	border: 1px solid #dcdcde;
+	border-radius: 999px;
+	text-decoration: none;
+	color: #50575e;
+	font-size: 0.85rem;
+}
+.pa-range a:hover,
+.pa-source a:hover { background: #f6f7f7; color: #1d2327; }
+.pa-range a.is-active,
+.pa-source a.is-active { background: #eef4e8; border-color: #b9d3a8; color: #2c4f22; font-weight: 600; }
+/* A transparent outline: forced-colours (high contrast) mode draws it, where it drops the shadow. */
+.pa-range a:focus-visible,
+.pa-source a:focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 2px rgba(91, 140, 62, 0.35); }
+.pa-range button {
+	padding: 0.3rem 0.75rem;
+	border: 1px solid #dcdcde;
+	border-radius: 999px;
+	background: #fff;
+	color: #50575e;
+	font-size: 0.85rem;
+	line-height: 1.4;
+	cursor: pointer;
+}
+.pa-range button:hover { background: #f6f7f7; color: #1d2327; }
+.pa-range button[aria-pressed="true"] { background: #eef4e8; border-color: #b9d3a8; color: #2c4f22; font-weight: 600; }
+.pa-range button:focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 2px rgba(91, 140, 62, 0.35); }
+
+/* Your posts (dashboard widget) */
+.pa-my-range { margin: 0 0 0.75rem; }
+#pa-my-posts[aria-busy="true"] { opacity: 0.55; }
+#pa-my-posts .pa-my-fresh { margin: -0.25rem 0 0.75rem; font-size: 0.8rem; }
+#pa-my-posts h3.pa-my-head { margin: 1rem 0 0.4rem; padding: 0; font-size: 0.9rem; font-weight: 600; color: #1d2327; }
+.pa-my-list { margin: 0 0 0.5rem; margin-inline-start: 1.5rem; }
+.pa-my-list li { margin: 0 0 0.4rem; color: #8c8f94; }
+.pa-my-row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+.pa-my-row a { min-width: 0; font-weight: 600; }
+.pa-my-row .pa-views { flex: 0 0 auto; color: #1d2327; font-variant-numeric: tabular-nums; }
+.pa-my-row .pa-new { color: #2c4f22; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; cursor: help; }
+.pa-my-more { margin: 0.25rem 0 0; }
+/* Top posts: where the figures come from, and those that include live views. */
+.pa-source { align-items: center; margin-top: -0.4rem; }
+.pa-source-label { margin-right: 0.15rem; font-size: 0.85rem; color: #646970; }
+.pa-live-mark { margin-left: 0.15rem; font-weight: 700; color: #5b8c3e; }
+.pa-live-note { margin-top: 0.5rem; }
+.pa-table-wrap { overflow-x: auto; margin: 0 0 0.75rem; }
+.pa-table { width: 100%; border-collapse: collapse; }
+@media (max-width: 600px) {
+	.pa-table .pa-hide-sm { display: none; }
+	.pa-table td, .pa-table th { padding-left: 0.3rem; padding-right: 0.3rem; }
+}
+.pa-table th {
+	text-align: left;
+	font-weight: 600;
+	color: #50575e;
+	font-size: 0.8rem;
+	padding: 0.4rem 0.5rem;
+	border-bottom: 1px solid #dcdcde;
+}
+.pa-table td { padding: 0.5rem; border-bottom: 1px solid #f0f0f1; vertical-align: top; }
+.pa-table tr:hover td { background: #f9faf8; }
+.pa-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pa-table td.num { color: #1d2327; }
+.pa-table .rank { width: 2rem; color: #8c8f94; font-variant-numeric: tabular-nums; }
+.pa-table td a { font-weight: 600; }
+.pa-up { color: #2c4f22; font-weight: 600; }
+.pa-big { font-size: 1rem; margin: 0 0 0.5rem; color: #50575e; }
+.pa-big strong { font-size: 2rem; line-height: 1; color: #1d2327; margin-inline-end: 0.25rem; font-variant-numeric: tabular-nums; }
+.pa-live-head { margin: 0 0 1rem; }
+.pa-bars { display: block; width: 100%; max-width: 640px; height: 48px; margin: 0.25rem 0 1rem; }
+.pa-bars rect { fill: #8fb874; }
+.pa-bars rect:last-child { fill: #4b7a3f; }
+.pa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0.5rem 2rem; }
+.pa-grid--two { grid-template-columns: repeat(auto-fit, minmax(max(320px, calc(50% - 1rem - 1px)), 1fr)); } /* Never more than two across (1px for rounding). */
+.pa-grid > * { min-width: 0; }
+.pa-grid h3 { margin: 0.5rem 0; font-size: 0.95rem; }
+.pa-bar { display: block; height: 4px; margin-top: 0.3rem; background: #f0f0f1; border-radius: 2px; overflow: hidden; }
+.pa-bar > span { display: block; height: 100%; background: #5b8c3e; }
+.pa-shares { margin: 0 0 1rem; }
+.pa-shares li { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 0 0 0.5rem; }
+.pa-shares .pa-bar { flex: 1 1 100%; }
+.pa-shares .num { font-variant-numeric: tabular-nums; }
+.pa-hours { margin: 0 0 0.5rem; color: #50575e; }
+.pa-note { margin: 0.25rem 0; color: #8a6116; font-size: 0.85rem; }
+.pa-note::before { content: "\24D8  "; }
+
 /* Front-end popular-posts list intentionally unstyled — themes own it. */
+
+/* Code examples on the settings screen (Reader features) */
+.pa-code {
+	margin: 0;
+	padding: 10px 12px;
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 6px;
+	font-size: 13px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}

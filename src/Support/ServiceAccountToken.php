@@ -3,6 +3,7 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Support;
 
+use OrchardGrove\PrecisionAnalytics\Reporting\GoogleError;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -22,9 +23,11 @@ final class ServiceAccountToken {
 	 * @return array{access_token:string,expires_in:int}|WP_Error
 	 */
 	public static function fetch( array $key, string $scope ): array|WP_Error {
-		$token_uri = is_string( $key['token_uri'] ?? null ) && '' !== $key['token_uri']
-			? (string) $key['token_uri']
-			: self::DEFAULT_TOKEN_URI;
+		// Always Google's token endpoint — never the key file's token_uri. A
+		// crafted key file could otherwise point the server at an internal
+		// address (cloud metadata, intranet) and have part of the reply shown
+		// back in the error message. Real Google keys all name this URL.
+		$token_uri = self::DEFAULT_TOKEN_URI;
 
 		$now    = time();
 		$claims = [
@@ -43,8 +46,9 @@ final class ServiceAccountToken {
 		$response = wp_remote_post(
 			$token_uri,
 			[
-				'timeout' => 15,
-				'body'    => [
+				'timeout'     => 15,
+				'redirection' => 0,
+				'body'        => [
 					'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
 					'assertion'  => $jwt,
 				],
@@ -58,10 +62,14 @@ final class ServiceAccountToken {
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 
 		if ( 200 !== $code || ! is_array( $body ) || empty( $body['access_token'] ) ) {
-			$message = is_array( $body ) && isset( $body['error_description'] )
-				? (string) $body['error_description']
-				: __( 'Could not obtain a Google access token from the service account.', 'precision-analytics' );
-			return new WP_Error( 'precision_analytics_token', $message, [ 'status' => $code ] );
+			return GoogleError::token(
+				(int) $code,
+				$body,
+				[
+					'email'   => (string) ( $key['client_email'] ?? '' ),
+					'project' => (string) ( $key['project_id'] ?? '' ),
+				]
+			);
 		}
 
 		return [

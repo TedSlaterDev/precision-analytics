@@ -5,6 +5,7 @@ namespace OrchardGrove\PrecisionAnalytics\Sampling;
 
 use OrchardGrove\PrecisionAnalytics\Context;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
+use OrchardGrove\PrecisionAnalytics\Support\ClientIp;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -12,10 +13,10 @@ defined( 'ABSPATH' ) || exit;
  * Decides whether the current visitor should send analytics data.
  *
  * Resolution order: hard exclusions (admin/role/logged-in/user ID) →
- * first matching per-segment rate rule → global send-rate. The yes/no is made
- * deterministic per visitor with a salted hash of request signals, so a visitor
- * is consistently in or out of the sample (no half-tracked sessions) without
- * needing a cookie set before headers are sent.
+ * first matching per-segment rate rule → global send-rate. The yes/no comes
+ * from a salted hash of request signals (no cookie). It is made when the page
+ * is rendered, so behind a page cache it is made once per cached copy, not
+ * per visitor: everyone served that copy is in or out together.
  */
 final class Sampler {
 
@@ -39,8 +40,8 @@ final class Sampler {
 		return $this->coin() < $rate;
 	}
 
-	/** Hard exclusions — applied even when rate sampling is off. */
-	private function isExcluded(): bool {
+	/** Hard exclusions — applied even when rate sampling is off (and by the site view counter). */
+	public function isExcluded(): bool {
 		if ( $this->options->bool( 'sampling.exclude_logged_in' ) && is_user_logged_in() ) {
 			return true;
 		}
@@ -157,7 +158,8 @@ final class Sampler {
 	}
 
 	private function defaultSeed(): string {
-		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		// ClientIp is new in 0.7.1: an upload still copying files may not have it yet.
+		$ip = class_exists( ClientIp::class ) ? ClientIp::get() : ( isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '' );
 		$ua = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 		return wp_salt( 'auth' ) . '|' . $ip . '|' . $ua . '|' . gmdate( 'Y-m-d' );
 	}

@@ -75,4 +75,20 @@ final class Cache {
 	public static function clear(): void {
 		delete_option( self::OPTION );
 	}
+
+	/**
+	 * Drop every entry except these signatures (copies nothing reads any more).
+	 *
+	 * @param string[] $keep
+	 */
+	public static function forgetExcept( array $keep ): void {
+		$all = get_option( self::OPTION, [] );
+		if ( ! is_array( $all ) ) {
+			return;
+		}
+		$kept = array_intersect_key( $all, array_flip( $keep ) );
+		if ( count( $kept ) !== count( $all ) ) {
+			update_option( self::OPTION, $kept, false );
+		}
+	}
 }

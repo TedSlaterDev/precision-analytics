@@ -2,9 +2,9 @@
 Contributors: orchardgrovemedia
 Tags: google analytics, ga4, analytics, custom dimensions, consent mode
 Requires at least: 6.0
-Tested up to: 6.8
+Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.5.2
+Stable tag: 0.9.18
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,17 +23,58 @@ data never passes through anyone else's servers.
   Google Tag Manager instead.
 * **Custom dimensions** — send the author, post type, category, post ID, page
   type, logged-in status, user role, and published year as GA4 event parameters,
-  with a built-in helper that lists the exact names to register in GA4.
-* **Sampling** — track only a percentage of visitors (a global send-rate), with
-  per-segment overrides (e.g. always track `post_type:product`) and exclusions
-  for admins, roles, logged-in users, or specific user IDs. The decision is
-  sticky per visitor, so a session is never split half-tracked.
-* **Consent Mode v2** — emit Google's consent defaults (denied in the EEA by
-  default) and expose a one-call JS hook so any consent banner can grant.
+  with a built-in helper that lists the exact names to register in GA4 — and,
+  with reporting connected, checks them with Google Analytics for you.
+* **Exclusions** — never track administrators (the default), other roles,
+  logged-in users, or specific user IDs.
+* **Sampling** — track only a percentage of visitors (a global
+  send-rate), with per-segment overrides (e.g. always track
+  `post_type:product`). The decision is made per visitor and day when the
+  page is built — so behind a full-page cache it applies to each cached copy,
+  not each visitor. Leave it off unless you need to cut GA4 volume.
+* **View counts** — `[pa_views]` / `pa_views()` print a post's all-time views
+  ("624 views", or "2.5k" on a card), from the site view counter — starting
+  from WP Popular Posts' counts if you move from it — and keep them current on
+  cached pages.
+* **Scroll depth** (Advanced, optional) — `scroll_depth` events at 25, 50, 75
+  and 100% of a page with a `percentage` parameter, as MonsterInsights sent
+  them, so you can see where readers stop (GA4's own scroll event marks only
+  90%).
+* **Consent Mode v2** (Advanced) — for EEA/UK visitors: emit Google's consent
+  defaults (denied in the EEA by default) and expose a one-call JS hook so any
+  consent banner can grant. Off by default; US sites leave it off.
 * **A reusable reporting layer** — a background sync pulls GA4 Data API reports
-  on a schedule and caches them, so a dashboard widget, the `[pa_popular_posts]`
-  shortcode/block, and the `pa_popular_posts()` template tag can all show things
-  like "most popular post in the last 12 hours" with zero per-visitor API calls.
+  on a schedule and caches them, so the `[pa_popular_posts]` shortcode/block and
+  the `pa_popular_posts()` template tag can show things like "most popular post
+  in the last 12 hours" with zero per-visitor API calls. It refreshes only what
+  something has read in the last week.
+* **Reports in wp-admin** for editors and administrators: **Live** (the last
+  30 minutes, refreshing every minute — also on the dashboard), **Top posts**
+  (posts only; the last 6 hours, today, yesterday, 7 or 30 days — views, users and
+  engagement, run up to now with Google's live report, or from this site's own
+  counter), **Traffic sources** (channels, referrers, devices, countries,
+  over the same ranges) and **Outgoing clicks**. Authors get their own numbers: a "Your posts"
+  dashboard widget (month to date, or the last 24 hours, 7 or 30 days: the period's new posts
+  first, then older posts still being read) and a "Views" column on the Posts
+  screen (views since each post was published). Both are kept current with
+  Google's live report and, if on, the site view counter.
+* **Reader features** — show readers what's popular right now, from the site
+  view counter (minutes old, never waiting on Google): a TRENDING badge,
+  Trending Now boxes (after the article, in the sidebar, on the 404 page, or
+  anywhere by shortcode or template tag), "1,200+ reading now", the author's
+  most read this week, trending matches first in search, and
+  `pa_popular_post_ids()` for a newsletter's most read list. Off by default;
+  each feature has its own switch.
+* **Site view counter** — this site's own sampled count of post views, like
+  WordPress Popular Posts' (1 in 100 views by default sends one tiny request,
+  counted as 100), kept in your database by the hour for 35 days. Off by
+  default.
+* **Outgoing clicks** — count clicks on the outbound links inside selected posts
+  (for example, affiliate links in sponsored posts), chosen by author, category
+  or tag. Only links written into the post count — never share buttons,
+  widgets or ads — plus sampled page views for click-through rate. The counts
+  live in your own database, with a per-post and per-destination report and
+  CSV export.
 
 **Privacy & ownership**
 
@@ -47,32 +88,851 @@ entirely via the `PA_GA4_SERVICE_ACCOUNT_JSON`, `PA_GA4_OAUTH_CLIENT_ID`, and
 
 1. Upload the `precision-analytics` folder to `/wp-content/plugins/`.
 2. Activate the plugin through the **Plugins** screen.
-3. Visit **Precision Analytics** in the admin menu, enter your GA4 Measurement
-   ID, and (optionally) configure attributes, sampling, consent, and reporting.
+3. Visit **Precision Analytics → Settings** in the admin menu (the menu itself
+   opens Reports), enter your GA4 Measurement ID, and (optionally) configure
+   attributes, sampling, consent, and reporting.
+
+To update, use Plugins → Add New → Upload Plugin and choose "Replace current
+with uploaded". By hand (SFTP), replace the whole folder rather than copying
+the new files over the old ones (that leaves old and new files mixed while it
+runs): upload the new version outside the plugins folder (say
+`wp-content/precision-analytics-new`), move the old `plugins/precision-analytics`
+out to `wp-content/precision-analytics-old`, move the new one into its place,
+then delete the old copy over SFTP. Don't leave a second copy in the plugins
+folder, and never remove one with Delete on the Plugins screen — that runs its
+uninstall.
 
 == Frequently Asked Questions ==
 
 = Do I need a Google Cloud project? =
 
 Only for the optional **reporting** layer (reading data back into WordPress).
-Plain tracking just needs your GA4 Measurement ID. For reporting you choose one of
-two methods, both using your own Google project — nothing is brokered through us:
-**Sign in with Google (OAuth)**, where you create an OAuth client and click
-Connect; or a **service account**, where you grant its email Viewer access on the
-GA4 property and paste the JSON key (no interactive login required).
+Plain tracking just needs your GA4 Measurement ID. For reporting, the
+recommended method is a **service account** in your own Google Cloud project —
+nothing is brokered through us. The Reporting tab walks you through it in four
+steps with direct links: create the service account (one time — the same key
+works on all your sites), add its JSON key file, give its email Viewer access
+in GA4 (with a Copy button), and click "Find my properties", which picks the
+property that receives your site's Measurement ID. **Sign in with Google
+(OAuth)** is also available.
+
+= Where is the service-account key stored? =
+
+In your site's database, encrypted with your site's own security keys (the
+salts in wp-config.php), and it is never shown again after you save it. If
+those security keys change, the Reporting tab asks for the key file again. To
+keep the key out of the database entirely, define `PA_GA4_SERVICE_ACCOUNT_JSON`
+in wp-config.php instead.
 
 = Is the "12 hours" data real-time? =
 
 It's near-real-time. The GA4 Data API has some processing latency and today's
-numbers aren't finalized for a day or two, so very recent minutes can lag. For a
-truly live count you'd need GA4's Realtime API, which isn't part of this release.
+numbers aren't finalized for a day or two, so very recent minutes can lag. The
+**Live** tab under Reports (and the dashboard widget) uses GA4's Realtime API
+instead: the last 30 minutes, by page title (the Realtime API has no page
+paths). The homepage and Google's "(other)" bucket are left out of the pages
+list; they still count towards active users. Each title links to its post
+when it matches one: a post from the last two weeks whose title the page
+title starts with, or the page GA4 recorded under that exact title in the
+last 6 hours.
+
+= Who can see Reports? =
+
+Editors and administrators see everything under Precision Analytics → Reports
+(filter: `precision_analytics/reports_capability`). The Outgoing clicks tab
+also needs `precision_analytics/clicks_capability`, which can only narrow it.
+Settings stay administrator-only. Everyone sees their own published posts'
+numbers: the "Your posts" dashboard widget and the "Views" column on
+Posts → All Posts (filters: `precision_analytics/can_see_post_views`,
+`precision_analytics/views_column_post_types`); users with the Reports
+capability see every post's.
+
+"Your posts" finds the author's pages by the Author attribute GA4 receives, so
+register that parameter as a custom dimension in GA4 (the Attributes tab gives
+the exact name, and checks it with GA4); until it is registered, it counts the author's 50 newest
+posts instead. Either way the total adds up only pages that are the author's
+own published posts — a display name isn't unique and can be changed.
+
+The widget opens on month to date (from the 1st, on the GA4 property's clock)
+and switches to the last 24 hours, 7 days or 30 days (each browser remembers
+the choice). Posts published in that period come first, with
+the same figures as the Views column; then the author's older posts most read
+in the period. Views Google hasn't processed yet (its figures run a few hours
+behind) are added from its live report and, if on, the site view counter, and
+the widget says how many.
+
+= How do I show a guest author's byline? =
+
+Reports and the Outgoing clicks report show the WordPress author's display
+name. If your theme takes guest bylines from a custom field, return it from
+the `precision_analytics/post_author_name` filter, for example:
+
+`add_filter( 'precision_analytics/post_author_name', fn( $name, $post ) => get_post_meta( $post->ID, 'author', true ) ?: $name, 10, 2 );`
+
+(GA4 still receives the WordPress author, which is how "Your posts" finds
+each author's pages.)
+
+= What does the "Views" column count? =
+
+Every view of the post since it was published. Google's report figures run a
+few hours behind real time, so the plugin also counts views from Google's live
+report (checked every few minutes) for the hours Google hasn't processed yet
+and adds them — the tooltip says how many. Once Google has processed those
+hours, its own figures take over. A brand-new post with no views counted yet
+shows "New".
+
+With the site view counter on (Settings → Reporting), any time the live report
+wasn't checked — cron running late, Google's live report unavailable — is
+filled from the counter instead, and if Google can't answer at all a post shows
+the counter's own total, dimmed, with a tooltip saying so.
+
+= What is the site view counter? =
+
+This site's own count of post views, counted independently of Google — the
+same idea as WordPress Popular Posts' view counting with sampling. Its counts
+show in the Views column on the Posts screen, which needs reporting connected. With it on, 1 in 100
+views of a published post (the rate is set beside the switch, under Settings →
+Reporting) sends one tiny request to this site, which adds 100 to that post's
+count for the hour. Its rate is separate from GA4 sampling (Settings →
+General) and the Outgoing clicks view rate (Settings → Clicks): you can leave
+GA4 unsampled and count 1 in 77 here. (With GA4 sampling on, Google's figures
+cover only the visitors it keeps, so the counter doesn't top them up; it still
+stands in when Google can't answer.) Visitors GA4 doesn't track (General → Who
+isn't tracked) aren't counted, nor are known bots, and one network can send
+at most 10 counted views for any one post an hour. The counts are kept by the
+hour for 35 days in a `pa_pageviews` table.
+Each counted view is one request to WordPress: at 1 in 100, a site with a
+million views a day gets about 10,000 a day. Purge the page cache after turning
+it on so cached pages carry the counter.
+
+= What are the reader features? =
+
+Settings → Reader features shows readers what's popular right now. It needs the
+site view counter (Settings → Reporting), because that's where the counts come
+from: this site's own counts, minutes old.
+
+* **What counts as trending** — the stories with the most views in the last 3
+  hours (or 1, 6 or 24), published within 7 days, not by an excluded author or
+  in an excluded category; the top 5, as long as each has at least 25% of the
+  top story's views. One definition for everything below.
+* **TRENDING badge** — above a trending story's headline and on trending
+  search results (GeneratePress), and on cards wherever a theme template calls
+  `pa_trending_badge()` (wrap template calls in `function_exists()`). Recent
+  articles keep a slim row above the headline for it, and the page shows or
+  hides the badge from the site-wide list, so on cached pages it is current
+  within a minute and nothing moves when it appears.
+* **Trending Now** — four stories with images after the article text, a
+  "Trending Now (Precision Analytics)" widget for the sidebar (which then shows
+  the next stories, and hides on small screens), six on the 404 page
+  (GeneratePress), or anywhere with a `[pa_trending]` shortcode or
+  `pa_trending_box()`. Settings → Shortcode builder makes the shortcode: up to 25
+  of the most read over the last hour to 30 days, or of all time, published
+  within a time you choose, from the top or further down (`offset="1"` starts at
+  the second story), as a list, cards or a strip, with or without images,
+  position numbers, authors ("by Jane Doe") and view counts (before the
+  headline, "159.3K VIEWS: …", or below it) — or plain: the
+  top story as one line of text ("Trending: headline"), in your theme's own
+  styles — optionally tagging each link with a utm_source that ends in the
+  story's position (`utm_source="website_link_trending"` gives
+  `?utm_source=website_link_trending1`), and previews it with your own stories. Boxes on cached pages refresh themselves in place from
+  one site-wide JSON (`/wp-json/precision-analytics/v1/now`), which the server
+  builds about once a minute; it serves the lists your pages show (and the view
+  counts of the stories in them, when a box shows counts).
+* **Reading now** — "1,200+ reading now" beside the badge, from Google's live
+  report: readers in the last 5 minutes, always rounded down, shown once per
+  page view, only from a minimum (100 by default), hidden when over 3 minutes
+  old, and off while GA4 sampling is on. Needs reporting connected.
+* **More from the author** — their 3 most read stories this week after the
+  article (their latest when fewer were read; not for guest or syndicated
+  bylines), or anywhere with `[pa_author_most_read]`.
+* **Placement** — the end-of-article Trending Now box and More from the author
+  can each be moved to any element by CSS selector (`.author-box`, `#comments`
+  …): before it, inside it at its start or end, or after it. The page's script
+  moves them as soon as that part of the page has loaded; where nothing matches
+  (or without JavaScript) they stay after the article text.
+* **Search** — on page 1 of results, up to 3 trending stories whose headline
+  contains every search word move to the top; nothing else changes.
+* **Newsletter** — `pa_popular_post_ids( [ 'window' => '3h', 'count' => 25,
+  'exclude_authors' => [ 90 ] ] )` returns the most read post IDs from the
+  counter (needs only the counter). Keep a fallback in the template for when
+  it returns nothing.
+
+Trending, the boxes and the newsletter list credit each network (an address
+block) at most one sampled view per story per hour, so a few networks sending
+many counter requests can't make a story "trending"; the Views column still
+counts every view.
+
+= I don't see the "Views" column on the Posts screen. =
+
+Check Screen Options at the top of the Posts screen. If the site uses Admin
+Columns (Pro), that plugin decides which columns the Posts screen shows: open
+Settings → Admin Columns → Posts, click "Add Column", choose "Views" and save.
+(If you added it before version 0.8.6 it may still be labelled "Views (7d)"
+there — edit the label.) The column needs reporting to be connected.
+
+= What does "Last 6 hours" mean? =
+
+On Top posts, this hour so far and the five before it. Google's processed figures run behind —
+on a busy property, by several hours — so the hours it has processed come from
+those figures, and the rest from Google's live report, which the plugin checks
+every five minutes (views only: users and engagement cover the processed hours).
+Today, the last 7 and 30 days are topped up the same way; figures that include
+live views are marked +. Top posts can also show this site's own counter instead
+(Source: This site's counter): minutes old, views only, and it counts readers
+Google doesn't see, such as those blocking its tag. Either way it lists posts
+only, not pages or archives (filter: `precision_analytics/top_posts_post_types`).
+
+Traffic sources opens on the six most recent hours Google has processed (its
+live report has no sources to top them up with); the report names the hours on
+the site's clock and warns when Google has fallen well behind.
+
+= Why are reports limited to this site's hostname? =
+
+A GA4 property also receives hits from other hosts — a staging copy that still
+uses the live Measurement ID, or anyone sending hits. With "Only this site's
+hostname" on (Settings → Reporting; the default), Top posts, Traffic sources,
+authors' numbers and the synced reports count only this site's host (filter:
+`precision_analytics/report_hosts`). Live can't be filtered by host. On a
+staging site that shares the live property, turn it off to see live figures.
+
+= Will Reports use up my GA4 quota? =
+
+They're light: each view is fetched when someone looks and kept briefly — a
+minute for Live (viewers share its three Realtime requests a minute; one
+request at a time refreshes it), five minutes for the last 6 hours, ten for
+today, an hour for past days. If Google fails, the last copy is shown with the
+reason, and when Google is struggling the plugin backs off (from a minute up
+to 15 minutes) instead of piling on. The Posts screen asks only about posts it
+hasn't seen in the last hour, after the page has loaded, and authors' numbers
+share a site-wide limit of uncached requests a minute (filter:
+`precision_analytics/author_fetch_budget`).
 
 = Does sampling change GA4's own report sampling? =
 
 No. This sampling controls how many visitors send data at all (to cut volume and
 noise). It is unrelated to the sampling GA4 applies inside its own reports.
 
+= Does click tracking add load to my server? =
+
+Very little. Only posts that match your Clicks rules get the ~1 KB tracking
+script; every other page is untouched. Each click sends one small background
+request (it never delays the visitor) to a dedicated REST endpoint, not
+admin-ajax, and is stored as a single increment of that day's total for the
+link. Bots, logged-in staff, repeat clicks and runaway clients are filtered out
+before anything is written.
+
+Views (for click-through rate) are sampled: by default only 1 in 10 page views
+of a tracked post sends a request. If your tracked posts get 100,000 views a
+day, that is about one request every nine seconds. Set it to 1 to count every
+view on low-traffic sites, or 0 to turn views off.
+
+The duplicate-click and rate limits live in your persistent object cache
+(Redis, Memcached) when you have one; without one they are kept as short-lived
+rows in the options table, which is fine for most sites but heavier on busy
+ones.
+
+= I changed the Clicks settings. Why don't all pages reflect it yet? =
+
+Pages served from a page cache keep the Clicks settings they were built with —
+which posts are tracked and the view rate — until the cache refreshes them.
+Purge your page cache after changing these settings for them to apply
+everywhere at once.
+
+= How accurate are the view counts? =
+
+With sampling on, views are an estimate and the report marks them with "≈";
+hover a number to see its typical margin of error. At 1 in 10, a post with
+20,000 views is typically within about ±2%, and one with 2,000 views within
+about ±7%. Clicks are counted, not estimated (repeat and burst clicks from
+one visitor or network are capped — see below).
+
+= Which clicks are counted? =
+
+Clicks on http(s) links to other sites that are written into the post itself.
+Links added around the post by other plugins (share buttons, related posts,
+ads), links to your own site, and domains on the ignore list (social networks by
+default) are never counted, and neither are clicks sent from pages on other
+sites. The same visitor clicking the same link again within 30 minutes counts
+once, and each network is capped however many browsers it claims to be. No IP
+addresses are stored.
+
 == Changelog ==
+
+= 0.9.18 =
+* Fixed: updating the plugin while reader features are off could, for the
+  moment between two of its files being copied, stop every request to the
+  site's REST API (/wp-json) with a PHP error.
+* Changed: the "Keep cached pages current" help now says that pages already
+  cached keep asking for /now until they are made again, so clear the page
+  cache (and your CDN's) after turning it off.
+
+= 0.9.17 =
+* New: `[pa_trending window="all"]` — the most viewed stories of all time, by
+  the all-time counts behind `[pa_views]` (real views only: the starting
+  extra for new posts is left out, as everywhere but the shown counts).
+  "Published within" still applies, so `window="all" published="30"` is this
+  month's stories by every view they have had.
+* New: `offset` — a box can start further down its list: `offset="1"` skips
+  the top story, `offset="5"` starts at the sixth. Stories keep their places,
+  so the numbers and link tracking count on from there (2, 3…). Works for the
+  plain line too.
+* New: `author="yes"` — "by Jane Doe" under each headline (the byline readers
+  see: for wire or guest copy posted from a staff account, the guest byline),
+  kept current on cached pages along with the stories.
+* Changed: a box can list up to 25 stories (was 20). Lists of the most read
+  over a window now keep 60, and the JSON sends each list as far down as the
+  boxes on your pages reach (a box of 25 from the tenth place, say), so deep
+  boxes stay current on cached pages too.
+* Settings → Shortcode builder: "All time", "Start at" (the offset), "Authors"
+  and up to 25.
+* Fixed: on a very busy site, Google's API can group less-visited pages into
+  "(other)", so some posts' figures in the Views column and "Your posts" came
+  up short or went missing — a story Google's own screens show with thousands
+  of views could show a handful. Where Google says it grouped rows, this
+  site's view counter's count for the same time is used when it shows
+  Google's came up short — at least half as much again, and beyond the
+  counter's own sampling error — credited by network as Trending is, so a
+  flood of fake beacons can't stand in. Each such figure says so, with the
+  time the counter's count covers (it keeps 35 days, so an older post's is
+  its last 35 days). Google's figure stands otherwise. Not with GA4 sampling
+  on (Google then counts only some visitors; the counter, everyone).
+* Fixed: "Your posts" just after midnight on the 1st no longer counts the
+  last hours of the month before (Google's figures can still end there), and
+  never counts the front page's views as its owner's.
+* New: the "Your posts" dashboard widget has "Month to date" — from the 1st of
+  the month (on your Google Analytics property's clock) to now — and opens on
+  it. Everyone starts there once; after that, the period each person picks is
+  remembered in their browser again.
+* Fixed: when two boxes of one list sit on a page in a different order from
+  the one the server printed them in (an ad block above the article text, or
+  a box moved to another spot), the page script now refills them in the
+  server's order, so their stories no longer swap at load.
+* Fixed: a story unpublished since a list was made (or one without a
+  headline) no longer takes a place, so the server and the page script number
+  the same stories alike.
+* Fixed: a draft opened in the block editor no longer counts as a page readers
+  see, and two pages noting a box's list at the same moment no longer undo
+  each other's note.
+* Faster: a box's stories, images and authors load in a few queries.
+* New: Settings → Reader features → "Keep cached pages current" (on by
+  default, as before). Each page view asks the site once for what's trending
+  now (/wp-json/precision-analytics/v1/now). Caches keep each answer for a
+  minute, so the site itself sees about one a minute, but a page cache or CDN
+  in front still answers every one. Turn it off and pages show what was
+  trending when they were cached, with no requests to /now at all. Badges
+  then show only on stories trending when the page was made, and "reading
+  now" doesn't show.
+* Fixed: with reader features off, /now still answers, with nothing to show
+  and the usual minute's caching. Pages cached while the features were on
+  keep asking until they are made again, and each of those requests was
+  getting an uncached "not found" that WordPress built in full.
+
+= 0.9.16 =
+* Fixed: a `[pa_trending]` box that an ad plugin (or anything else) adds to
+  the article text could show the wrong stories — the fourth most read
+  instead of the first, its link tagged `…trending4`. SEO plugins make a
+  post's description, social tags and schema from its excerpt, and on a
+  post with no excerpt of its own each one runs the article text again;
+  every run counted as a box already on the page, so the real one skipped
+  ahead. A box made for an excerpt or inside `<head>` now prints nothing
+  and takes no stories (so its text no longer ends up in excerpts either).
+
+= 0.9.15 =
+* New: `[pa_views]` and `pa_views()` / `pa_get_views()` — a post's all-time
+  view count for bylines and cards: an eye and "624 views", or with
+  `short="yes" label="no"` an eye and "2.5k" (`icon="no"` drops the eye;
+  `id="123"` another post's). The site view counter now keeps an all-time
+  total per post beside its hours, and on cached pages the counts are
+  refreshed in place within a minute (one request to `/views`).
+* New: Settings → Shortcode builder → View counts. "Start from WP Popular
+  Posts' counts" copies each post's WP Popular Posts all-time count as its
+  starting point, so the numbers readers see carry on; and "New posts start
+  at between X and Y views" gives each post published after it is turned on
+  its own fixed starting number in that range — in these shown counts only,
+  never in reports, the Views column or Trending Now.
+
+= 0.9.14 =
+* The Attributes tab's check with Google Analytics has a Scroll depth row
+  while scroll depth is on (or while GA4 still has a dimension for it): is
+  `percentage` registered as an event-scoped custom dimension, and are
+  scroll_depth events arriving with it? It counts events, not page views
+  (only the scroll events carry it), and suggests MonsterInsights' name,
+  "Percentage". The list to register by hand includes it too.
+
+= 0.9.13 =
+* New: scroll depth (Settings → Advanced → Client-side events). A
+  `scroll_depth` event as a reader reaches 25%, 50%, 75% and 100% of a page,
+  with `percentage` ("25%"…), `scroll_timing` and `non_interaction`: what
+  MonsterInsights' scroll tracking sent, so a site moving from it keeps its
+  "Percentage" custom dimension. GA4's own scroll event marks only 90%; this
+  shows where readers stop. A switch of its own, off by default: turning it on
+  doesn't turn on the outbound-link and download events (renamed "Enable link
+  events").
+
+= 0.9.12 =
+* The Precision Analytics menu opens Reports, with Settings under it
+  (administrators). The pages' addresses are unchanged.
+
+= 0.9.11 =
+* New: a plain layout for `[pa_trending]` and the Shortcode builder — the top
+  story as one line of text: `<strong>Trending: <a class="mostpopular-ID"
+  href="…"><span class="mostpopular-title">Headline</span></a></strong>`,
+  kept current on cached pages like the boxes.
+* New: `utm_source` for any `[pa_trending]` box (Shortcode builder → Link
+  tracking): each link gets `?utm_source=` plus the story's position, so
+  `website_link_trending` gives `website_link_trending1` for the top story.
+
+= 0.9.10 =
+* Trending Now boxes without images: each rank number lines up with the top
+  of its headline (it sat on the headline's first line and rose above it).
+
+= 0.9.9 =
+* Top posts lists posts only: no pages, archives or other addresses Google
+  Analytics ranks, from either source (filter:
+  `precision_analytics/top_posts_post_types` to list other types too).
+* Fix: after midnight, before Google has processed any of the new day,
+  "Today" counted yesterday evening's live views; it now starts at midnight.
+* Fix: Today and the last 7 or 30 days could count Google's newest hour twice
+  when that hour arrived between two checks; where its figures end is now
+  asked right after them.
+* Fix: sorting Outgoing clicks by views or click-through rate could put posts
+  with a false 0 near the top (only the top 500 by each were fetched); a
+  post's other figure is now looked up.
+* Trending Now boxes: with no list kept yet (a first build or a cache flush),
+  one request builds it while the others wait a moment or keep what they
+  show, instead of each running the query; a failed query keeps the old list
+  rather than an empty one; the JSON rebuilds an old list after answering;
+  and the variants of a window share one query, with room for a short
+  "published within" on a long window.
+* Trending Now boxes: previews of drafts and private posts no longer register
+  their boxes' lists; at most 16 lists are served; view counts are sent only
+  when a page shows them.
+* Trending Now boxes of one list now refresh together or not at all, so a box
+  that keeps its stories never repeats one the other just picked.
+* "Last 6 hours" from this site's counter covers the same hours as Google's
+  (this hour and the five before it). Its wording translates as whole
+  sentences, says "Views" when every view is counted, and names Google's time
+  zone when its days differ from the site's.
+* Half-hour time zones: live top-ups count the half hour after Google's
+  figures end, and the counter's Yesterday its last half hour.
+* Shortcode builder: a heading can't contain < or > (WordPress would drop it,
+  unlike the preview); "Copied." appears only when it was, and clears when
+  the shortcode changes.
+* Attributes tab: the check's result is no longer read aloud in full; the
+  MonsterInsights names show as names, not markup.
+* Dark mode: rank numbers stay readable in card and strip boxes without
+  images. Uninstall removes the box-lists option.
+
+= 0.9.8 =
+* Top posts runs up to now: "Last 6 hours", Today, and the last 7 and 30
+  days include the views Google's processed figures don't have yet (on a busy
+  property they can be hours behind), from its live report; those figures are
+  marked +, with how they add up.
+* Top posts can show this site's own counter instead (Source: This site's
+  counter) — a second opinion, minutes old, that also counts readers Google
+  doesn't see.
+
+= 0.9.7 =
+* New: Settings → Shortcode builder. Build a `[pa_trending]` box — the most
+  read stories over the last hour to 30 days, published within the time you
+  choose; list, cards or strip; images, position numbers and view counts
+  (before the headline or below it, in full or short, like 159.3K) each on or
+  off; headline size and colour; your own heading or none — see it with your
+  own stories, and copy the shortcode. Boxes on cached pages keep themselves
+  current.
+* `[pa_trending]` with no options lists the most read of the last 3 hours,
+  published in the last 7 days (as the Reader tab's trending list does by
+  default). `pa_trending_box()` takes the same options.
+
+= 0.9.6 =
+* New: Settings → Attributes checks your attributes with Google Analytics
+  (with reporting connected): for each one, whether GA4 has a custom dimension
+  registered with the name and scope it is sent with, and whether values have
+  arrived in the last two days, with how to fix what isn't right. Read-only;
+  the answer is kept ten minutes, and "Check again" asks afresh.
+* Outgoing clicks: sort either list by any column — By post by title, views,
+  clicks or click-through rate; By destination by name or clicks. Click a
+  heading again to turn the order round.
+* Top posts and Outgoing clicks no longer show "Edit" links beside headlines.
+* Traffic sources shows at most two breakdowns side by side.
+* Settings → Reporting: the setup steps fold into a "Setup instructions"
+  panel, closed once the connection is working.
+
+= 0.9.5 =
+* "Your posts" dashboard widget: pick the last 24 hours, 7 days or 30 days.
+  Posts published in the period come first, with the same figures as the Views
+  column (views since publication), then older posts still being read. Its
+  figures are now up to the minute: views Google hasn't processed yet are added
+  from its live report and, if on, the site view counter.
+* The Views column asks Google again when a post's publication date changes
+  (a story bumped to today), rather than keeping a count from the old date for
+  up to an hour.
+
+= 0.9.4 =
+* New: place the end-of-article Trending Now box and More from the author by
+  CSS selector — before, inside (at the start or end) or after any element, for
+  example after `.author-box` (Settings → Reader features).
+
+= 0.9.3 =
+* On article pages the TRENDING badge, "reading now" and the Trending Now boxes
+  update about a second after the page's own content has loaded, instead of
+  after every ad and image on the page has (which on an ad-heavy page can take
+  seven seconds or more).
+
+= 0.9.2 =
+Fixes from a review before going live.
+
+* What readers see as trending, in the boxes and in `pa_popular_post_ids()`
+  now credits each network (an IPv4 /24 or IPv6 /48) at most one sampled view
+  per story per hour, and the counter takes at most 3 requests per story per
+  network an hour (checked atomically), so faked counter requests from a few
+  networks can't make a story trending. The counter table gains a column for
+  this; the Views column still counts every view.
+* The TRENDING badge on articles is now current on cached pages: recent
+  articles keep a slim row above the headline and the page shows or hides the
+  badge from the site-wide list (before, a page cached before its story
+  trended never got the badge, or "reading now").
+* Turning reader features off no longer drops the Trending Now widget from its
+  sidebar or prints the shortcodes as text.
+* Dark mode: the boxes' headlines now beat the theme's link colour whatever
+  order the stylesheets load in, on hover too.
+* A plugin running the article content through filters twice (an excerpt, for
+  example) no longer skips the first stories in the boxes; "More from the
+  author" skips wire stories under someone else's byline in its fallback; the
+  boxes list only stories with a few counted views; the sidebar box hides on
+  small screens only where an end-of-article box was shown.
+* "Reading now" refreshes every minute, judges age by the server's clock (not
+  the visitor's), and backs off for a while after Google errors; refreshes a
+  reader's request triggers are now one at a time.
+
+= 0.9.1 =
+Fixes from trying the reader features on a staging copy of a busy site.
+
+* Trending Now and the author's list no longer pick up the theme's dotted
+  underline for links in article text, and their headlines stay the text
+  colour in dark mode (they were turning the link colour).
+* Saving the Reader features tab now works out each author's most read stories
+  at once; before, "More from the author" showed their latest stories for up to
+  an hour after the features were first turned on.
+
+= 0.9.0 =
+* New: **reader features** (Settings → Reader features, off by default): a
+  TRENDING badge, Trending Now boxes (after the article, sidebar widget, 404
+  page, shortcode and template tag), "N reading now", the author's most read
+  this week, trending matches first in search, and `pa_popular_post_ids()` for
+  newsletters. All from the site view counter; each feature has its own switch.
+  See the FAQ.
+
+= 0.8.9 =
+* Each thing that collects data now has its sampling setting where it is set
+  up: GA4 sampling on **General** (beside who isn't tracked), the Outgoing
+  clicks view rate and "Count logged-in users" back on **Clicks**, and the site
+  view counter's rate on **Reporting**. Each says it is separate from the
+  others. Old links to the Sampling tab open its section on General. No setting
+  changes value.
+* Site view counter, from a review before switching it on:
+  * One network (an IP address) can now send at most 10 counted views for any
+    one post an hour (at 1 in 77, that's up to 770 views), so nobody can pile
+    up a post's count.
+  * A blank or out-of-range rate keeps the previous rate instead of becoming
+    "1 in 1" (every view); the field also checks its range before saving.
+  * With GA4 sampling on, the counter no longer tops up Google's (sampled)
+    figures in the Views column.
+  * When Google can't answer, only the posts showing the counter's stand-in
+    are dimmed, and a post published during the outage shows its count
+    instead of "New".
+  * The help text says where the counts appear (the Views column, which needs
+    reporting connected).
+
+= 0.8.8 =
+* The site view counter's rate ("Count 1 in N views") now sits beside its
+  switch on Settings → Reporting instead of under Advanced, and says plainly
+  that it is separate from GA4 sampling and from the Outgoing clicks view rate.
+
+= 0.8.7 =
+* New: the **site view counter** (Settings → Reporting, off by default) — this
+  site's own sampled count of post views, like WordPress Popular Posts': 1 in
+  100 views of a published post sends one tiny request, counted as 100, kept
+  by the hour for 35 days. The Views column uses it for any time Google's live
+  report wasn't checked, and shows its total (dimmed, with a tooltip) when
+  Google can't answer at all.
+* Settings are reorganised: the Sampling and Consent tabs are now sections of
+  **Advanced**, with the other settings most sites never change — debug mode,
+  the sync interval and the sampling rates. Who isn't tracked (administrators
+  and other exclusions) moves to General. Old links to the Sampling and Consent
+  tabs open their section on Advanced. No setting changes value.
+
+= 0.8.6 =
+* The Posts screen's "Views (7d)" column is now **Views**: every view since
+  the post was published, not just the last 7 days.
+* It is kept current with Google's live report: every few minutes the plugin
+  counts each post's live views and adds those Google hasn't processed yet
+  (its report figures run a few hours behind). The tooltip says how many.
+  New posts show real numbers within minutes instead of "New".
+
+= 0.8.5 =
+* Outgoing clicks: "By post" and "By destination" are tabs instead of a
+  dropdown. A tab opens straight away and keeps the date range; "Show"
+  applies a new date range and stays on the current tab.
+
+= 0.8.4 =
+Fixes from checking 0.8.3 on a busy live site.
+
+* Views (7d): a post published after Google's latest processed figures shows
+  "New", with a tooltip saying why, instead of a misleading 0. (Google's
+  report data runs a few hours behind real time.)
+* Times are no longer printed twice ("11:00 am 11:00 am") on sites whose date
+  format already includes the time.
+* "Google's hourly data is N hours behind" now measures the whole GA4
+  property. With "Only this site's hostname" on, a quiet hostname such as a
+  staging copy no longer looks many hours behind; administrators instead get
+  a note suggesting they untick the setting there.
+* The sampling note says how much of the data Google read, and that rankings
+  and shares still hold. "Last 6 hours" asks Google only about the days those
+  hours fall on, so it has less to sample.
+
+= 0.8.3 =
+Fixes from a full review before the live update.
+
+* **"Your posts" counts only your own published posts.** Its total used to be
+  GA4's figure for the author's display name, so an author who shared — or
+  copied — another author's display name saw that author's views, and whoever
+  owned the homepage saw its views as theirs.
+* Links in Reports and "Your posts" go only to this site: a page path from GA4
+  that isn't a path on this site (GA4 data can be faked) no longer becomes a
+  link to another host. Paths with post-ID queries can't point at private or
+  internal content.
+* **Kinder to Google's quota** (which other plugins on the same property share):
+  - only one request at a time refreshes a report, so editors watching Live
+    share one refresh;
+  - when Google returns errors the plugin backs off — a minute, then up to
+    15 minutes — instead of using up the property's hourly error allowance
+    (a successful Test connection ends the wait early, reports included);
+  - Views (7d) remembers each post's count for an hour, asks only about posts
+    on screen (and not while the column is hidden), and authors' numbers share
+    a site-wide limit of uncached requests a minute;
+  - the sync refreshes only reports something read in the last week.
+* Day ranges follow the GA4 property's calendar: after its midnight,
+  "Yesterday" and "Today" are fetched again (never served from the day
+  before), and "Yesterday" says so while Google is still processing it.
+* Traffic sources' "Last 6 hours" reports the same hours as Top posts and
+  warns when they can't be refreshed. The window's caption no longer claims a
+  "last full hour", shows the date when it isn't today, warns when Google's
+  hourly data is far behind, and handles daylight-saving changes.
+* Live and the dashboard widget show when a refresh fails or the page has
+  expired, never poll twice at once, pause while hidden, and stop when
+  reporting is turned off. The homepage filter can't be used to hide a story.
+* Top posts counts users once per page (not once per headline variant), and
+  merges rows that lead to the same post.
+* New: "Only this site's hostname" (Settings → Reporting, on by default) —
+  reports leave out hits from other hosts, such as a staging copy. Turn it off
+  on a staging site that shares the live property.
+* Editors and authors see a plain message instead of Google's admin-only fix
+  steps; "busy" and "quota used up" are told apart.
+* A guest byline can replace the author name in Reports and the Outgoing
+  clicks report and CSV (filter: `precision_analytics/post_author_name`).
+* Cloudflare Worker requests are capped as one network in click counting.
+* Safer to upload: a half-copied plugin folder is much less likely to break
+  wp-admin (still, replace the folder rather than copying over it — see
+  Installation), and an old plain key is sealed whenever it is found, not only
+  on a version change. Uninstall also clears the access token from a
+  persistent object cache.
+* The Sampling tab explains that sampling applies per cached page and that
+  every report sees only the sample.
+* Quick Edit keeps a post's Views (7d) number.
+* Pasting a service-account key: the first click on Save now saves it. The
+  key is checked as it's pasted, so its message no longer moves the button
+  out from under the click.
+* Fixed (since 0.5.0): once an OAuth client was saved, Save Changes on the
+  Reporting tab saved nothing — the Connect/Disconnect buttons were forms
+  inside the settings form.
+* Views (7d): pages listing more than 200 posts get every number; a post
+  Quick Edit publishes gets its number; cells waiting for Google keep showing
+  "…"; Google's notes (thresholding, sampling) go in the tooltip without
+  greying out fresh figures; contributors see their own published posts.
+* Live: a failed refresh says "showing the last figures" only when there are
+  figures to show, and an expired page clears "Loading…"; times are on the
+  site's clock and ages by the server's; screen readers hear a status line
+  that is always there, not the whole panel every minute.
+  Just after midnight the homepage is still left out, using yesterday's
+  titles until Google has today's.
+* "Yesterday" checks its own hours (in the same request) to say whether
+  Google has finished it, and is kept ten minutes until it has.
+* Popular-posts hour windows use the GA4 property's clock and are capped at
+  30 days (720h); day windows at two years.
+* Deleting a leftover copy of the plugin while another copy is active no
+  longer deletes the settings that copy uses.
+* The endpoint check explains an http endpoint seen from an https admin
+  instead of reporting a failure, and works when the admin and the site are
+  on different hosts.
+
+= 0.8.2 =
+* **Live** links each page title to its post (the dashboard widget too).
+  Titles are matched to posts from the last two weeks — ignoring the site name
+  and byline browsers add, and typographic quotes — or, for older posts, to
+  the page GA4 recorded under that title in the last 6 hours.
+* **Top posts** opens on "Last 6 hours", now the first range.
+* **Traffic sources** gains "Last 6 hours" and opens on it — the same hours
+  as Top posts.
+
+= 0.8.1 =
+* **Live** leaves the homepage and Google's "(other)" bucket out of the pages
+  being read now (they still count towards active users).
+* The dashboard widget now shows the Live panel — active users, the pages
+  being read now, devices and countries — loading after the dashboard and
+  refreshing every minute. It replaces the 28-day totals and most-read list.
+* **Top posts** lists the top 20.
+* The Trending tab is gone; Top posts' "Last 6 hours" covers recent reading.
+
+= 0.8.0 =
+* **Reports**, a new page under Precision Analytics for editors and
+  administrators, with five tabs:
+  - **Live** — active users in the last 30 minutes, a bar per minute, the
+    pages being read now, devices and countries; refreshes every minute
+    while the tab is open (GA4 Realtime API).
+  - **Top posts** — today, yesterday, the last 6 hours, 7 or 30 days, with
+    views, users and average engagement time, each post's author and date.
+  - **Trending** — posts gaining views fastest: the last 6 hours against the
+    6 before, with a minimum-views floor and site views per hour.
+  - **Traffic sources** — channels, sources / medium, devices and countries,
+    with each one's share of sessions.
+  - **Outgoing clicks** — the Clicks report moves here (old links redirect),
+    and editors can now see and export it.
+* **Authors' own numbers**: a "Your posts — last 7 days" dashboard widget,
+  and a "Views (7d)" column on Posts → All Posts showing figures for the posts
+  each user can edit. Both load after the page, so neither waits on Google.
+* The dashboard widget shows the week's **ten** most-read posts (was five),
+  leaves out the front page and posts page, keeps GA4's page title for pages
+  this database doesn't have, and is now shown to editors too.
+* Results note when Google sampled them, grouped rows into "(other)", or
+  may have withheld small numbers (thresholding).
+* Popular-post windows in hours now ask Google for the busiest rows first, so
+  its 10,000-row cap drops only the smallest cells.
+
+= 0.7.1 =
+* **Clicks behind Cloudflare** are attributed to the visitor, not the
+  Cloudflare edge: the address comes from Cloudflare's `CF-Connecting-IP`
+  header, trusted only from Cloudflare's own addresses. Behind another proxy,
+  use the new `precision_analytics/client_ip` filter. If the server only sees
+  a proxy address, the Clicks tab's endpoint check now says so, and the
+  network caps apply per visitor instead of throttling everyone behind it.
+* The per-network cap on one link rises from 3 to 10 clicks per 30 minutes,
+  so an office or school sharing one address isn't undercounted.
+* Without a persistent object cache, the click and view caps now reset on
+  time; steady traffic used to keep them from ever resetting.
+* A link only counts as linked where `href=` or `url=` starts an attribute —
+  not a `?url=` parameter inside another link.
+* Security: the service-account sign-in always uses Google's own token
+  endpoint and never follows redirects; a key whose client_email isn't a
+  Google service-account address is refused; and the setup warns when this
+  site's security keys aren't defined in wp-config.php (without them, a
+  database copy alone could decrypt the stored key).
+* A cached sign-in is only reused for the key that created it, and several
+  reports in one request share one sign-in.
+* "Connected" now means a Data API call succeeded for the current sign-in
+  method, account and property (by Test connection or a sync); changing any
+  of them clears it and drops cached reports.
+* **Find my properties** stops early when Google fails for every property
+  (API off, quota, network) and gives up after 15 seconds — the list is
+  still offered for a manual pick.
+* Sites using OAuth get OAuth wording on access errors ("reconnect", not
+  "upload a key").
+* A key file whose private key was cut short is named as soon as it's chosen.
+* Upgrading no longer checks an old saved key before WordPress's `init`
+  (avoids WordPress 6.7's early-translation notice).
+
+= 0.7.0 =
+* **Guided service-account setup** on the Reporting tab — four steps with
+  live status, so connecting reporting no longer means hunting through Google
+  Cloud and GA4:
+  1. Create the service account, with direct links (one link turns on both
+     Google Analytics APIs) and a note on the usual blocker, an organization
+     policy that forbids keys. One account and key works for all your sites.
+  2. Choose the downloaded .json key file instead of pasting JSON. It is
+     checked straight away, and an OAuth client file is named as the wrong
+     file; a damaged key is refused on Find or Save.
+  3. The service account's email with a **Copy** button, and exactly where to
+     add it as a Viewer in GA4.
+  4. **Find my properties** lists the GA4 properties the account can see and
+     selects the one that receives this site's Measurement ID — no looking up
+     a Property ID. It works before you save, with the key you just chose.
+* The key is now **write-only and encrypted** with your site's own security
+  keys. It used to be printed back into the settings page; now only its
+  email, project and key id are shown. Keys saved by earlier versions are
+  encrypted automatically on upgrade. "Remove this key" deletes it.
+* **Connection errors explain the fix**, with a link where there is one: an
+  API turned off in the Google Cloud project, the service account missing
+  access to the property (naming both), a deleted or disabled key, a server
+  clock that's off, a wrong property ID, or a used-up quota.
+* A successful **Test connection** marks the setup as connected; only the
+  settings for the selected sign-in method are shown; and the plugin's
+  settings pages now show WordPress's "Settings saved" message and any key
+  errors.
+
+= 0.6.0 =
+* **New: Clicks report** — a Jetpack-style count of outbound-link clicks for
+  the posts you choose (Precision Analytics → Settings → Clicks), such as
+  affiliate links in promoted or sponsored posts. Posts are selected by
+  author, category or tag (a post matching any rule is tracked); nothing is
+  tracked until a rule is set.
+* Only links written into the post count. Share buttons, related-post widgets
+  and ads added by other plugins are excluded regardless of plugin order, as
+  are links to your own site and an editable ignore list of domains (social
+  networks by default). Links in classic-editor HTML, blocks (including
+  attributes saved by authors without unfiltered HTML), shortcodes and
+  protocol-relative `//` links all count; image and video sources, and
+  addresses nested inside another link's query string, do not.
+* Built to be light on busy sites: the ~1 KB script loads only on tracked
+  posts and reports each link once per page view with `navigator.sendBeacon`.
+  Clicks go to a dedicated REST endpoint (not admin-ajax) whose responses are
+  marked uncacheable, so hosts that cache POST requests can't swallow them.
+* Counting guards for numbers you can show a sponsor:
+  - bots are ignored by user agent, and logged-in users are off by default;
+  - the same visitor clicking the same link counts once per 30 minutes, and
+    each visitor is capped at 30 counted clicks an hour;
+  - because a browser's name is the client's to choose, each network (IPv4
+    address, or IPv6 /64) is also capped — 10 clicks per link per 30 minutes
+    and 60 an hour — however many "browsers" it claims to be (filter:
+    `precision_analytics/clicks_limits`);
+  - behind Cloudflare, the visitor's address comes from Cloudflare's
+    `CF-Connecting-IP` header (trusted only from Cloudflare's own
+    addresses); behind another proxy, provide it with the
+    `precision_analytics/client_ip` filter. If the server only sees a proxy
+    address, the Clicks tab's endpoint check says so, and the network caps
+    apply per visitor instead of throttling everyone behind it;
+  - beacons sent by pages on other sites are refused, so another site can't
+    turn its visitors' browsers into click sources.
+  Identities are salted hashes held only briefly in cache; no IP address is
+  ever stored. The endpoint's `X-PA-Click` header shows why a request did or
+  didn't count only when `WP_DEBUG` or `PRECISION_ANALYTICS_CLICKS_DEBUG` is
+  on; otherwise it reads "ok".
+* **Views and click-through rate.** Tracked posts also count their page views
+  by sampling — by default 1 in 10 views sends a tiny request that counts as
+  10 (Settings → Clicks → "Count 1 in N views"; 1 counts every view, 0 turns
+  views off) — so server load stays negligible on busy sites. Views pass the
+  same site, bot, staff and scope checks as clicks, are capped per network,
+  and aren't counted while a browser is only prerendering a page. Each view
+  counts as the lower of the rate its page was built with and the current
+  setting, so pages still in a page cache after the setting changes can't
+  inflate the numbers. CTR counts only clicks made while views were being
+  counted. The report marks sampled numbers with "≈" and shows their typical
+  margin of error.
+* The report (Precision Analytics → Clicks) shows views, clicks and CTR per
+  post — including tracked posts nobody clicked — with each post's links and
+  their CTR, or clicks by destination domain, over preset or custom date
+  ranges. Two CSV exports: daily per post (views, clicks, CTR) and daily per
+  link (cells are guarded against spreadsheet formula injection). The
+  settings tab includes a **Check endpoint** button that confirms clicks can
+  reach your site through any caching layer.
+* Data is stored as daily totals in two new tables, `{prefix}pa_clicks` (per
+  post and link) and `{prefix}pa_views` (per post). They are created when you
+  enable tracking, and recreated automatically if they go missing (e.g.
+  tracking enabled via WP-CLI, or a migration that skipped custom tables).
+  Like the plugin's other data, they are removed on uninstall when "Delete all
+  plugin data when the plugin is deleted" (Settings → Advanced) is on.
+* Fixed: saving the Reporting tab without re-typing the write-only OAuth
+  client secret erased the stored secret (since 0.5.0), so OAuth reporting
+  stopped working until the secret was entered again.
 
 = 0.5.2 =
 * Fixed the WordPress 6.7+ "_load_textdomain_just_in_time was called
@@ -154,3 +1014,11 @@ noise). It is unrelated to the sampling GA4 applies inside its own reports.
   traffic sampling with per-segment rules and exclusions, Consent Mode v2, and a
   cached GA4 Data API reporting layer feeding a dashboard widget, the
   `[pa_popular_posts]` shortcode/block, and a `pa_popular_posts()` template tag.
+
+== Upgrade Notice ==
+
+= 0.8.4 =
+Fixes for busy sites: new posts show "New" instead of 0 views, times aren't printed twice, and a staging copy no longer looks hours behind. Update as for 0.8.3: replace the plugin folder as a whole.
+
+= 0.8.3 =
+Update with Upload Plugin → "Replace current with uploaded", or replace the folder as a whole over SFTP (see Installation) — don't copy the new files over the old ones, and don't leave an old copy in the plugins folder. Service-account keys are stored encrypted from 0.7.0, and versions before 0.7.0 can't read them. Keep the service-account .json file. If you ever roll back to an earlier version, don't save Settings → Reporting while the key box shows "pa-sealed:" — paste the .json file's contents instead, or simply update again.
