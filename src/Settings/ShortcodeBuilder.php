@@ -240,14 +240,21 @@ final class ShortcodeBuilder {
 					number_format_i18n( (int) $imported['posts'] ),
 					ReportsPage::when( (int) $imported['at'] )
 				)
-			) . '</p>';
+			);
+			$from = (int) ( $imported['from'] ?? 0 );
+			if ( $from > 0 && (int) $imported['at'] - $from > 3600 ) {
+				/* translators: date and/or time. */
+				echo ' ' . esc_html( sprintf( __( 'WP Popular Posts had stopped counting %s; the views counted after that were kept.', 'precision-analytics' ), ReportsPage::when( $from ) ) );
+			}
+			echo '</p>';
 		}
 		if ( CounterStore::wppExists() ) {
 			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 			wp_nonce_field( self::IMPORT_ACTION );
 			echo '<input type="hidden" name="action" value="' . esc_attr( self::IMPORT_ACTION ) . '" />';
 			echo '<p><button type="submit" class="button">' . esc_html( is_array( $imported ) ? __( 'Copy WP Popular Posts\' counts again', 'precision-analytics' ) : __( 'Start from WP Popular Posts\' counts', 'precision-analytics' ) ) . '</button></p>';
-			echo '<p class="description">' . esc_html__( 'Copies each post\'s WP Popular Posts all-time count as its starting point, so the numbers readers see carry on. For those posts, the views this counter had added are dropped (WP Popular Posts counted them too). Do it while WP Popular Posts is still counting; then switch your theme to pa_views and deactivate it.', 'precision-analytics' ) . '</p>';
+			/* translators: %d: a number of days. */
+			echo '<p class="description">' . esc_html( sprintf( __( 'Copies each post\'s WP Popular Posts all-time count as its starting point, so the numbers readers see carry on. For those posts, the views this counter added before WP Popular Posts\' last recorded view are dropped (it counted them too), and those after it stay — so this still works after WP Popular Posts is turned off, within %d days of that (the counter keeps its hours that long). Deleting WP Popular Posts on the Plugins screen removes its table, so copy first.', 'precision-analytics' ), CounterStore::KEEP_DAYS ) ) . '</p>';
 			echo '</form>';
 		} elseif ( ! is_array( $imported ) ) {
 			echo '<p class="description">' . esc_html__( 'Counts start from the views the counter has kept (up to 35 days) and grow from there.', 'precision-analytics' ) . '</p>';

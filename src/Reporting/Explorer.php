@@ -56,6 +56,7 @@ final class Explorer {
 	private const BUSY_PAUSE   = 15;
 	private const LOCK_TTL     = 150;   // Longer than the slowest refresh (3 × 20 s Realtime, 2 × 20 s core, sign-in).
 	private const PATH_FRESH   = 3600;  // Views per path (since publication).
+	private const SETTLED      = 86400; // Views per path over a period that ended days ago.
 	private const MISS_TTL     = 600;   // A path that maps to no post is looked up again after this.
 	private const FETCH_BUDGET = 30;    // Uncached Google requests a minute for authors' numbers, site-wide.
 	private const VIEWS        = [ 'name' => 'screenPageViews' ];
@@ -569,6 +570,92 @@ final class Explorer {
 			$oldest       = min( $oldest, (int) $known[ $path ]['f'] );
 			$out['notes'] = array_merge( $out['notes'], (array) ( $known[ $path ]['n'] ?? [] ) );
 			if ( $now - (int) $known[ $path ]['f'] >= self::PATH_FRESH ) {
+				$out['stale'] = true;
+			}
+		}
+		$out['fetched'] = $out['views'] ? $oldest : 0;
+		$out['notes']   = array_values( array_unique( $out['notes'] ) );
+		return $out;
+	}
+
+	/**
+	 * Views from $start to $end (Y-m-d, both days included, on the
+	 * property's calendar) for these posts, by permalink path — as
+	 * postViews(), over a fixed period. A period that ended a few days ago
+	 * is settled, so its counts are kept a day; one still running, or only
+	 * just over, an hour. 'through': for a period that runs to today, where
+	 * Google's figures end (live views top them up from there); 0 otherwise.
+	 *
+	 * @param int[] $post_ids
+	 * @return array{views:array<int,int>,through:array<int,int>,error:?WP_Error,stale:bool,fetched:int,notes:string[],grouped:int[]}
+	 */
+	public function rangeViews( array $post_ids, string $start, string $end ): array {
+		$out     = [ 'views' => [], 'through' => [], 'error' => null, 'stale' => false, 'fetched' => 0, 'notes' => [], 'grouped' => [] ];
+		$home    = self::pathOf( (string) home_url( '/' ) );
+		$by_path = [];
+		foreach ( array_unique( array_map( 'intval', $post_ids ) ) as $id ) {
+			$path = $id > 0 ? self::pathOf( (string) get_permalink( $id ) ) : '';
+			if ( ! self::isSkippedPath( $path ) && $path !== $home ) {
+				$by_path[ $path ][] = $id;
+			}
+		}
+		if ( ! $by_path ) {
+			return $out;
+		}
+
+		$tz      = Reports::hoursZone();
+		$today   = self::today( $tz );
+		$running = str_replace( '-', '', $end ) >= $today;
+		$settled = ! $running && ( new \DateTimeImmutable( $end, self::zone( $tz ) ) )->modify( '+3 days' )->format( 'Ymd' ) < $today;
+		$fresh   = $settled ? self::SETTLED : self::PATH_FRESH;
+		$now     = time();
+		$known   = [];
+		$missing = [];
+		foreach ( array_keys( $by_path ) as $path ) {
+			$hit = get_transient( $this->rangeKey( $path, $start, $end ) );
+			if ( is_array( $hit ) && isset( $hit['v'], $hit['f'] ) ) {
+				$known[ $path ] = $hit;
+				if ( $now - (int) $hit['f'] < $fresh ) {
+					continue;
+				}
+			}
+			$missing[] = $path;
+		}
+		if ( $missing ) {
+			sort( $missing );
+			$batch   = array_slice( $missing, 0, 200 );
+			$fetched = $this->fetchPathViews( $batch, $start, $running ? 'today' : $end );
+			if ( is_wp_error( $fetched ) ) {
+				$out['error'] = $fetched;
+			} else {
+				foreach ( $batch as $path ) {
+					$known[ $path ] = [
+						'v' => (int) ( $fetched['views'][ $path ] ?? 0 ),
+						'f' => $now,
+						't' => (int) $fetched['through'],
+						'n' => $fetched['notes'],
+						'o' => ! empty( $fetched['grouped'] ), // Google grouped rows into "(other)": the figure may be short.
+					];
+					set_transient( $this->rangeKey( $path, $start, $end ), $known[ $path ], max( self::KEEP, $fresh ) );
+				}
+			}
+		}
+
+		$oldest = $now;
+		foreach ( $by_path as $path => $ids ) {
+			if ( ! isset( $known[ $path ] ) ) {
+				continue;
+			}
+			foreach ( $ids as $id ) {
+				$out['views'][ $id ]   = (int) $known[ $path ]['v'];
+				$out['through'][ $id ] = $running ? (int) ( $known[ $path ]['t'] ?? 0 ) : 0;
+				if ( ! empty( $known[ $path ]['o'] ) ) {
+					$out['grouped'][] = $id;
+				}
+			}
+			$oldest       = min( $oldest, (int) $known[ $path ]['f'] );
+			$out['notes'] = array_merge( $out['notes'], (array) ( $known[ $path ]['n'] ?? [] ) );
+			if ( $now - (int) $known[ $path ]['f'] >= $fresh ) {
 				$out['stale'] = true;
 			}
 		}
@@ -1278,6 +1365,10 @@ final class Explorer {
 		return 'precision_analytics_pv_' . md5( $this->scope() . '|' . $path );
 	}
 
+	private function rangeKey( string $path, string $start, string $end ): string {
+		return 'precision_analytics_pr_' . md5( $this->scope() . '|' . $path . '|' . $start . '|' . $end );
+	}
+
 	private function scope(): string {
 		$version = defined( 'PRECISION_ANALYTICS_VERSION' ) ? (string) PRECISION_ANALYTICS_VERSION : '';
 		return $version . '|' . $this->reports->accessFingerprint() . '|' . implode( ',', $this->reports->reportHosts() );
@@ -1369,7 +1460,7 @@ final class Explorer {
 	 * @param string[] $paths
 	 * @return array{views:array<string,int>,notes:string[]}|WP_Error
 	 */
-	private function fetchPathViews( array $paths, string $since ): array|WP_Error {
+	private function fetchPathViews( array $paths, string $since, string $until = 'today' ): array|WP_Error {
 		$pause  = 'precision_analytics_pv_e_' . md5( $this->scope() );
 		$paused = get_transient( $pause );
 		if ( is_array( $paused ) && ! $this->pauseLifted( $paused ) ) {
@@ -1380,7 +1471,7 @@ final class Explorer {
 		}
 		$response = $this->runReport(
 			[
-				'dateRanges'      => [ [ 'startDate' => $since, 'endDate' => 'today' ] ],
+				'dateRanges'      => [ [ 'startDate' => $since, 'endDate' => $until ] ],
 				'dimensions'      => [ [ 'name' => 'pagePath' ] ],
 				'metrics'         => [ self::VIEWS ],
 				'dimensionFilter' => [ 'filter' => [ 'fieldName' => 'pagePath', 'inListFilter' => [ 'values' => array_values( $paths ) ] ] ],
@@ -1394,7 +1485,7 @@ final class Explorer {
 		return [
 			'views'   => array_column( self::pages( $response ), 'views', 'path' ),
 			'notes'   => self::notes( $response ),
-			'through' => (int) $this->dataThrough(), // Where these figures end: live views top them up from here.
+			'through' => 'today' === $until ? (int) $this->dataThrough() : 0, // Where these figures end: live views top them up from here.
 			'grouped' => self::grouped( $response ),
 		];
 	}

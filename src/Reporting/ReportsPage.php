@@ -4,6 +4,7 @@ declare( strict_types=1 );
 namespace OrchardGrove\PrecisionAnalytics\Reporting;
 
 use OrchardGrove\PrecisionAnalytics\Clicks\ReportPage as ClicksReport;
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockReport;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
@@ -13,8 +14,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Precision Analytics → Reports, for editors and up: Live, Top posts,
- * Traffic sources (GA4, via Explorer) and Outgoing clicks (this site's own
- * click data). The Live tab and the dashboard widget refresh every minute
+ * Traffic sources (GA4, via Explorer), Outgoing clicks (this site's own
+ * click data) and Ad blocking (the site view counter's checks). The Live tab and the dashboard widget refresh every minute
  * while visible; Explorer keeps Live for 60 seconds and lets one request at
  * a time refresh it, so viewers share three Realtime requests a minute.
  */
@@ -92,6 +93,9 @@ final class ReportsPage implements ModuleInterface {
 		if ( current_user_can( ClicksReport::capability() ) ) {
 			$tabs['clicks'] = [ __( 'Outgoing clicks', 'precision-analytics' ), 'external' ];
 		}
+		if ( class_exists( AdBlockReport::class ) ) {
+			$tabs['adblock'] = [ __( 'Ad blocking', 'precision-analytics' ), 'shield' ];
+		}
 		return $tabs;
 	}
 
@@ -133,6 +137,8 @@ final class ReportsPage implements ModuleInterface {
 			<?php
 			if ( 'clicks' === $tab ) {
 				$this->clicks->render();
+			} elseif ( 'adblock' === $tab ) {
+				( new AdBlockReport( $this->options ) )->render();
 			} elseif ( ! $this->reports->isConfigured() ) {
 				$this->notConnected();
 			} else {

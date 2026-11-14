@@ -453,6 +453,46 @@ final class ClicksEndpointHandleTest extends TestCase {
 	}
 
 	#[DataProvider( 'backends' )]
+	public function testCountedViewsTallyTheirAdBlockChecksByDayAndDevice( bool $persistent ): void {
+		$e     = $this->endpoint( $persistent, [], [ 'counter' => [ 'enabled' => true, 'rate' => 100, 'adblock' => true ] ] );
+		$ip    = 10;
+		$send  = function ( array $extra, string $ua = self::UA ) use ( $e, &$ip ): string {
+			$_SERVER['REMOTE_ADDR'] = '198.51.' . ( $ip++ ) . '.1'; // A new network each time: no caps in the way.
+			return $this->send( $e, [ 'p' => 501, 'pv' => 1, 'r' => 100 ] + $extra, $ua );
+		};
+		$phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 9 ], $phone ) );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 0 ] ) );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 4 | 8 | 64 ] ), 'The second ad request refused (Brave\'s Shields).' );
+		foreach ( [ 16, 128, -1, '9', 9.5, null, [ 1 ] ] as $bad ) {
+			$this->assertSame( 'counted-view', $send( [ 'ab' => $bad ] ), 'An invalid set still counts the view: ' . var_export( $bad, true ) );
+		}
+		$this->assertSame( 'counted-view', $send( [] ), 'Left early: no checks.' );
+
+		$tally = $this->db->inserts( 'pa_adblock' );
+		$this->assertCount( 3, $tally );
+		$this->assertStringContainsString( "VALUES ('2026-10-16', 1, 9, 1) ON DUPLICATE KEY UPDATE samples = samples + 1", $tally[0] );
+		$this->assertStringContainsString( "VALUES ('2026-10-16', 0, 0, 1)", $tally[1] );
+		$this->assertStringContainsString( "VALUES ('2026-10-16', 0, 76, 1)", $tally[2] );
+		$this->assertCount( 11, $this->db->inserts( 'pa_pageviews' ) );
+	}
+
+	#[DataProvider( 'backends' )]
+	public function testAdBlockChecksAreTalliedOnlyWhenOnAndOnlyForCountedViews( bool $persistent ): void {
+		$e = $this->endpoint( $persistent, [], [ 'counter' => [ 'enabled' => true, 'rate' => 100 ] ] );
+		$this->assertSame( 'counted-view', $this->send( $e, [ 'p' => 501, 'pv' => 1, 'r' => 100, 'ab' => 9 ] ) );
+		$this->assertSame( [], $this->db->inserts( 'pa_adblock' ), 'The measurement is off: a stale cached page\'s checks are ignored.' );
+
+		$e = $this->endpoint( $persistent, [], [ 'counter' => [ 'enabled' => true, 'rate' => 100, 'adblock' => true ] ] );
+		$this->assertSame( 'not-counted', $this->send( $e, [ 'p' => 502, 'pv' => 1, 'r' => 100, 'ab' => 9 ] ), 'A draft.' );
+		for ( $i = 0; $i < 6; $i++ ) {
+			$this->send( $e, [ 'p' => 504, 'pv' => 1, 'r' => 100, 'ab' => 1 ], self::UA . ' ' . $i );
+		}
+		$this->assertCount( 4, $this->db->inserts( 'pa_pageviews' ), 'The first, then three of the six (the cap per post per network).' );
+		$this->assertCount( 3, $this->db->inserts( 'pa_adblock' ), 'Only the views the counter took.' );
+	}
+
+	#[DataProvider( 'backends' )]
 	public function testCounterBeaconsAreCheckedBeforeAnyWork( bool $persistent ): void {
 		$on = [ 'counter' => [ 'enabled' => true ] ];
 		$e  = $this->endpoint( $persistent, [], $on );

@@ -36,6 +36,9 @@ final class DataLayer {
 			. "var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;"
 			. "j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})"
 			. '(window,document,"script","dataLayer",' . wp_json_encode( $gtm_id ) . ');';
+		if ( $this->consent->untilGranted() ) {
+			$container = Consent::loaderJs( $container ); // The whole container waits for consent.
+		}
 
 		wp_print_inline_script_tag( $container, [ 'id' => 'precision-analytics-gtm' ] );
 	}

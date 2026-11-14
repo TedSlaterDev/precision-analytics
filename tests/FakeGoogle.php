@@ -284,6 +284,9 @@ trait FakeGoogle {
 				return str_contains( $sql, 'option_value' ) ? $this->test->storedOptionRaw( (string) ( $this->prepared[0] ?? '' ) ) : null;
 			}
 			public string $options = 'wp_options';
+			public function esc_like( string $text ): string {
+				return addcslashes( $text, '_%\\' );
+			}
 			public function get_results( string $sql ): array {
 				if ( str_contains( $sql, 'wp_pa_pageviews' ) ) {
 					return $this->test->counterResults( $sql, $this->prepared );

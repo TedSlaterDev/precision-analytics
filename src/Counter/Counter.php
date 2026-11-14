@@ -63,7 +63,8 @@ final class Counter implements ModuleInterface {
 	public function printScript(): void {
 		$post = $this->countedPost();
 		if ( null !== $post ) {
-			wp_print_inline_script_tag( self::script( Endpoint::url(), (int) $post->ID, self::rate( $this->options ) ), [ 'id' => 'precision-analytics-counter' ] );
+			$adblock = class_exists( AdBlock::class ) ? AdBlock::config( $this->options ) : null; // Absent mid-upload.
+			wp_print_inline_script_tag( self::script( Endpoint::url(), (int) $post->ID, self::rate( $this->options ), $adblock ), [ 'id' => 'precision-analytics-counter' ] );
 		}
 	}
 
@@ -89,13 +90,20 @@ final class Counter implements ModuleInterface {
 	 * prerendered, so a page the reader never opens isn't counted. r is the
 	 * rate the page samples at, because a cached page can outlive a change
 	 * to the setting (see Endpoint::countWeight()); n is a random nonce so no
-	 * two beacons share a cache key on a body-keyed front cache.
+	 * two beacons share a cache key on a body-keyed front cache. With
+	 * $adblock (AdBlock::config()), a sampled view runs the ad-block checks
+	 * first and adds what they found as ab (see AdBlock::script()).
+	 *
+	 * @param array{probe:string,cookie:string}|null $adblock
 	 */
-	public static function script( string $endpoint, int $post_id, int $rate ): string {
+	public static function script( string $endpoint, int $post_id, int $rate, ?array $adblock = null ): string {
+		$body = 'var b={p:' . $post_id . ',pv:1,r:r,n:Math.random().toString(36).slice(2)};'
+			. ( null === $adblock ? 's(b);' : AdBlock::script( $adblock ) . '(b,s);' );
 		return '(function(){var r=' . $rate . ',e=' . wp_json_encode( $endpoint ) . ';'
-			. 'function w(){if(Math.random()*r>=1)return;var d=JSON.stringify({p:' . $post_id . ',pv:1,r:r,n:Math.random().toString(36).slice(2)});'
+			. 'function s(o){var d=JSON.stringify(o);'
 			. 'try{if(navigator.sendBeacon&&navigator.sendBeacon(e,new Blob([d],{type:"text/plain"})))return;}catch(z){}'
 			. 'try{fetch(e,{method:"POST",body:d,keepalive:true,credentials:"omit",headers:{"Content-Type":"text/plain"}});}catch(z){}}'
+			. 'function w(){if(Math.random()*r>=1)return;' . $body . '}'
 			. 'if(document.prerendering)document.addEventListener("prerenderingchange",w,{once:true});else w();})();';
 	}
 }

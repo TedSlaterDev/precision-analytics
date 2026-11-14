@@ -3,6 +3,7 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Reporting;
 
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockStore;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\Reader\Trending;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
@@ -35,7 +36,7 @@ final class Sync {
 		( new Reports( $this->options ) )->syncAll();
 	}
 
-	/** Also refreshes what's trending (reader features) and prunes the site view counter's old hours, once a day. */
+	/** Also refreshes what's trending (reader features) and prunes the site view counter's old hours and the ad-block tally's old days, once a day. */
 	public function tally(): void {
 		$reports = new Reports( $this->options );
 		( new LiveTally( $reports, new Explorer( $this->options, $reports ) ) )->maybePoll();
@@ -44,6 +45,9 @@ final class Sync {
 		}
 		if ( class_exists( CounterStore::class ) ) {
 			CounterStore::maybePrune();
+		}
+		if ( class_exists( AdBlockStore::class ) ) {
+			AdBlockStore::maybePrune();
 		}
 	}
 

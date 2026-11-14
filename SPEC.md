@@ -97,3 +97,86 @@ never call Google, keeping within per-property API quotas. A true live counter
 ## Non-goals (v0.1.0)
 Universal Analytics; an account/OAuth broker service; server-side Measurement
 Protocol; in-editor content analysis; a full MonsterInsights-style reports area.
+
+## Ad-blocking measurement (0.10.0)
+What share of readers block ads (and Google's tag), measured on this site, from
+the site view counter's own sampled beacon — no extra request to the site.
+
+- **Switches** — `counter.adblock` (bool, off) and `counter.adblock_cookie`
+  (text: the start of a cookie, `name` or `name=value`), under Settings →
+  Reporting beside the counter. Saving it on (with the counter on), activation
+  and a version change create the table.
+- **Client** (`Counter\AdBlock::script()`, spliced into `Counter::script()`) —
+  only on the 1 in N views the counter samples. It registers the leave-early
+  fallback first (`visibilitychange` → hidden, `pagehide`: send at once,
+  without `ab`), sets a `WAIT_MS` (2.5 s) deadline, then runs each check in its
+  own `try`, and sends the counter's body exactly once, with `ab` when the
+  checks finished or the deadline passed. Flags (`ab`, 0–127):
+  - `DECOY` 1 — an offscreen bait `div` with `DECOY_CLASSES` (each hidden by an
+    exact generic `##.class` rule in both EasyList and AdGuard Base, with no
+    exception anywhere) and inline `display:block`, read back at `DECOY_MS`
+    (1.2 s; blockers add generic rules lazily): removed, `display:none` or zero
+    height.
+  - `REQUEST` 2 — a `HEAD`, `no-cors`, cookie-less fetch of `AD_PROBE`
+    (`pagead2.googlesyndication.com/pagead/show_ads.js`, blocked by EasyList and
+    AdGuard Base, no exception list lets it through) rejected before the beacon
+    goes. Still pending = not blocked. Filter `precision_analytics/adblock_probe_url`
+    ('' turns it off; only an http(s) URL is accepted).
+  - `REQUEST2` 64 (0.10.4) — the same for `AD_PROBE_2`
+    (`tpc.googlesyndication.com/sodar/sodar2.js`; EasyList and AdGuard Base
+    block the whole host, no exception). Why: in fresh default profiles Brave's
+    standard Shields ANSWER `AD_PROBE`, `gpt.js` and the AdSense library (Brave
+    lets ad-detection URLs through) and leave the bait alone, but REFUSE this
+    one; fresh Chrome and Edge answer both (`tests/e2e/adblock/fresh-browsers.mjs`,
+    11-08: refused by Brave also `adservice.google.com/adsid/integrator.js`
+    (Acceptable Ads exception), the IMA SDK `ima3.js` (uBO redirects it on video
+    sites), Taboola/Outbrain/Criteo (tracker lists only)). Same eTLD+1 as
+    `AD_PROBE`, so private windows / strict tracking protection treat both
+    alike. Filter `precision_analytics/adblock_probe2_url`. "Blocking" = DECOY
+    or REQUEST or REQUEST2.
+  - `BRAVE` 4 — `navigator.brave.isBrave()`.
+  - `GA_CHECKED` 8 / `GA_BLOCKED` 16 — the page has a
+    `script[src*="googletagmanager.com/"]`; a no-cors fetch of it answered (8)
+    or was refused (8|16). Tracker blocking (EasyPrivacy and friends), not ad
+    blocking.
+  - `COOKIE` 32 — `document.cookie` has a cookie starting with the setting,
+    read as the checks start and again as the beacon goes (0.10.3), so one
+    another script sets during the view (a membership callback ~1 s in) counts
+    if it is there by then; one set later shows from the next view.
+- **Never in the inline script**: the text "adsbygoogle" (an AdGuard site rule
+  aborts inline scripts containing it that create an element; string literals
+  escape its `b`), and `navigator.userAgent` with
+  `Object.getOwnPropertyDescriptor` (another one's needles).
+  `tests/e2e/adblock/filterlists.py` checks the classes, the probe and these
+  needles against the shipped lists for a given site host.
+- **Server** (`Clicks\Endpoint::tallyAdBlock()`) — only for views the counter
+  took (after its caps), only with `counter.adblock` on, only for a valid set
+  (`AdBlock::isValid()`: an int 0–63, `GA_BLOCKED` only with `GA_CHECKED`);
+  anything else is ignored and the view still counts. Device from the UA:
+  0 desktop, 1 phone, 2 tablet (an iPad asking for desktop sites is a desktop).
+- **Store** (`Counter\AdBlockStore`) — `{prefix}pa_adblock` (`day` date in the
+  site's time zone, `device`, `flags`, `samples`; PK day+device+flags): at most
+  192 rows a day. Atomic `INSERT … ON DUPLICATE KEY UPDATE`. Installed like the
+  counter's (dbDelta, then `SHOW TABLES`, then the version option); remade by
+  the endpoint if it goes missing. Days older than 400 are pruned once a day
+  from the 5-minute tally cron, in batches. Uninstall drops it.
+- **Report** (Reports → Ad blocking, `Counter\AdBlockReport`) — needs no
+  Google connection (rendered before the `isConfigured()` check, like Outgoing
+  clicks). 7/30/90 days in the site's time zone. "Block ads" = DECOY or
+  REQUEST, with its likely range (95% Wilson score interval, shown as "likely
+  low–high%" — the Wald ± 1.96·√(p(1−p)/n) said "± 0" at 0% and ran wild at
+  small n; 0.10.2), a "too few views" note under 30 samples, and each table's
+  Block ads range on hover; per signal; Brave; Google's
+  tag blocked as a share of views where it was checked; by device; with and
+  without the cookie; Brave and other browsers (0.10.4); which check caught
+  them — both, bait only, request (either) only, neither — overall, by device
+  and Brave/other (0.10.4); a bar a day per signal and for the samples; caveats
+  (readers who allow ads count as not blocking; Firefox strict/private and Edge
+  strict and DNS blockers show as a refused request; Brave may leave the bait;
+  early leavers are counted but not checked; purge the page cache). A warning
+  shows when ≥ 90% of ≥ 50 views had the request refused (a CSP is the likely
+  cause). Shares are ratios of samples, so the counter's weight cancels.
+- **Expected agreement** — an ad-recovery vendor's own "blocked" figure for
+  the same site and period should land close to "Block ads"; its "has a
+  blocker installed" figure runs higher (it counts readers who allow ads on
+  the site).

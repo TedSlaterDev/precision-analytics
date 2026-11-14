@@ -247,6 +247,46 @@ ok(JSON.stringify(depths.map((p) => p.percentage)) === JSON.stringify(['25%', '5
 await reader.close();
 wp(`$o = get_option('precision_analytics'); $o['events']['scroll_depth'] = false; update_option('precision_analytics', $o); echo 'ok';`);
 
+console.log('== Google\'s tag only after consent ==');
+await page.goto(`${home}/wp-admin/admin.php?page=precision-analytics&tab=advanced`);
+await page.check('input[name="precision_analytics[consent][enabled]"][type=checkbox]');
+await save();
+// A visitor, with every request to Google answered here and noted.
+const asked = [];
+const consentVisitor = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+await consentVisitor.route(/googletagmanager\.com/, (r) => { asked.push(r.request().url()); return r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }); });
+const cv = await consentVisitor.newPage();
+cv.on('pageerror', (e) => consoleErrors.push(`consent visitor: ${e.message}`));
+await cv.goto(longRead.url);
+await cv.waitForTimeout(800);
+ok(asked.length === 1 && asked[0].includes('gtag/js?id=G-E2ETEST01'), 'Consent Mode alone: Google\'s tag loads with the page (consent denied, cookieless)', JSON.stringify(asked));
+
+await page.goto(`${home}/wp-admin/admin.php?page=precision-analytics&tab=advanced`);
+ok(await page.locator('input[name="precision_analytics[consent][until_granted]"][type=checkbox]').count() === 1, 'Advanced has "Load Google\'s tag only after consent"');
+await page.check('input[name="precision_analytics[consent][until_granted]"][type=checkbox]');
+await save();
+ok(wp(`$o = get_option('precision_analytics'); echo $o['consent']['until_granted'] ? 'on' : 'off';`) === 'on', '…and it saves');
+
+for (const [how, grant] of [['updateConsent()', () => window.precisionAnalytics.updateConsent({ analytics_storage: 'granted', ad_storage: 'granted' })], ['gtag("consent","update") from a banner', () => window.gtag('consent', 'update', { analytics_storage: 'granted' })]]) {
+  asked.length = 0;
+  await cv.goto(longRead.url);
+  await cv.waitForTimeout(800);
+  const waiting = asked.length === 0 && await cv.evaluate(() => !document.getElementById('precision-analytics-gtag-js') && (window.dataLayer || []).some((a) => a && a[0] === 'config'));
+  await cv.evaluate(() => window.precisionAnalytics.updateConsent({ ad_storage: 'granted' }));
+  await cv.waitForTimeout(300);
+  const adsOnly = asked.length;
+  await cv.evaluate(grant);
+  await cv.waitForTimeout(800);
+  ok(waiting && adsOnly === 0 && asked.length === 1 && asked[0].includes('gtag/js?id=G-E2ETEST01') && await cv.evaluate(() => !!document.getElementById('precision-analytics-gtag-js')), `waiting for consent: nothing goes to Google until analytics is granted (${how}), then the tag loads once`, JSON.stringify({ waiting, adsOnly, asked }));
+}
+asked.length = 0;
+await cv.goto(longRead.url);
+await cv.evaluate(() => window.precisionAnalytics.updateConsent({ analytics_storage: 'denied' }));
+await cv.waitForTimeout(800);
+ok(asked.length === 0, '…and a visitor who declines sends Google nothing', JSON.stringify(asked));
+await consentVisitor.close();
+wp(`$o = get_option('precision_analytics'); $o['consent']['enabled'] = false; $o['consent']['until_granted'] = false; update_option('precision_analytics', $o); echo 'ok';`);
+
 ok(consoleErrors.length === 0, 'no console errors', consoleErrors.join(' | '));
 await browser.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

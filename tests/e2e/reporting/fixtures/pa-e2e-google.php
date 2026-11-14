@@ -111,6 +111,7 @@ add_filter(
 				$entry['dims']  = array_map( static fn( $r ) => implode( ',', array_column( (array) ( $r['dimensions'] ?? [] ), 'name' ) ), $each );
 				$entry['by']    = array_map( static fn( $r ) => implode( ',', array_column( pa_e2e_filters( (array) $r )['filters'], 'fieldName' ) ), $each );
 				$entry['from']  = array_map( static fn( $r ) => (string) ( $r['dateRanges'][0]['startDate'] ?? '' ), $each );
+				$entry['to']    = array_map( static fn( $r ) => (string) ( $r['dateRanges'][0]['endDate'] ?? '' ), $each );
 				$log[ count( $log ) - 1 ] = $entry;
 				update_option( 'pa_e2e_google_calls', $log, false );
 			}
@@ -273,8 +274,12 @@ function pa_e2e_report_rows( array $request ): array {
 		}
 		if ( 'pagePath' === ( $filter['fieldName'] ?? '' ) ) {
 			$wanted = (array) ( $filter['inListFilter']['values'] ?? [] );
+			// A fixed period (not up to today) has its own count per path, so a suite can tell the two apart.
+			$range = (array) ( $request['dateRanges'][0] ?? [] );
+			$fixed = 'today' !== (string) ( $range['endDate'] ?? 'today' );
 			foreach ( $wanted as $path ) {
-				$rows[] = pa_e2e_row( 1 === count( $dims ) ? [ $path ] : [ $path, 'GA ' . $path ], $values( 100 + crc32( $path ) % 900 ) );
+				$views  = $fixed ? 10 + crc32( $path . '|' . ( $range['startDate'] ?? '' ) . '|' . ( $range['endDate'] ?? '' ) ) % 90 : 100 + crc32( $path ) % 900;
+				$rows[] = pa_e2e_row( 1 === count( $dims ) ? [ $path ] : [ $path, 'GA ' . $path ], $values( $views ) );
 			}
 			return [ 'rows' => $rows ];
 		}

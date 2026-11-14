@@ -3,6 +3,8 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Clicks;
 
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlock;
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockStore;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
@@ -56,7 +58,8 @@ defined( 'ABSPATH' ) || exit;
  * (countWeight()), with the same site and bot checks and their own
  * per-network caps — overall, and per post, so one network can't pile a
  * post's figure up. They are taken whenever the counter is on, even with
- * click tracking off.
+ * click tracking off. A counted one may carry `ab`, the reader's ad-block
+ * checks (see AdBlock), tallied when that measurement is on.
  */
 final class Endpoint {
 
@@ -244,7 +247,27 @@ final class Endpoint {
 		if ( ! $recorded && CounterStore::repair() ) {
 			$recorded = CounterStore::add( ...$args );
 		}
+		if ( $recorded ) {
+			$this->tallyAdBlock( $payload, $ua );
+		}
 		return $recorded ? 'counted-view' : 'error:db';
+	}
+
+	/**
+	 * A counted view's ad-block checks (its `ab`; see AdBlock), when the
+	 * measurement is on and they are a valid set. Only views the counter
+	 * took, so its caps hold here too.
+	 *
+	 * @param array<string,mixed> $payload
+	 */
+	private function tallyAdBlock( array $payload, string $ua ): void {
+		if ( ! array_key_exists( 'ab', $payload ) || ! $this->options->bool( 'counter.adblock' ) || ! class_exists( AdBlockStore::class ) || ! class_exists( AdBlock::class ) || ! AdBlock::isValid( $payload['ab'] ) ) {
+			return;
+		}
+		$args = [ wp_date( 'Y-m-d' ), AdBlock::device( $ua ), (int) $payload['ab'] ];
+		if ( ! AdBlockStore::record( ...$args ) && AdBlockStore::repair() ) {
+			AdBlockStore::record( ...$args ); // Table was missing; created it, so retry once.
+		}
 	}
 
 	/**

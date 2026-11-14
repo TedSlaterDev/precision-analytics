@@ -1221,10 +1221,23 @@ final class ReportsUiTest extends TestCase {
 		$this->assertStringContainsString( 'Post 30<', $html );
 		$this->assertStringNotContainsString( 'Post 31<', $html );
 		$this->assertStringNotContainsString( 'tab=trending', $html );
-		$this->assertSame( 4, substr_count( $html, 'class="pa-tab ' ), 'Live, Top posts, Traffic sources, Outgoing clicks.' );
+		$this->assertSame( 5, substr_count( $html, 'class="pa-tab ' ), 'Live, Top posts, Traffic sources, Outgoing clicks, Ad blocking.' );
 
 		$_GET['tab'] = 'trending';
 		$this->assertStringContainsString( 'aria-current="page">' . "\n\t\t\t\t\t\t" . '<span class="dashicons dashicons-visibility"', $this->html( fn() => $this->page()->render() ), 'An old Trending link opens Live.' );
+	}
+
+	public function testAdBlockingNeedsNoGoogleConnection(): void {
+		$this->options[ Options::OPTION ]['reporting']['enabled'] = false;
+		$this->options[ Options::OPTION ]['counter']              = [ 'enabled' => true, 'adblock' => true ];
+		$_GET = [ 'tab' => 'adblock' ];
+		$html = $this->html( fn() => $this->page()->render() );
+		$this->assertStringContainsString( 'tab=adblock" class="pa-tab is-active" aria-current="page"', $html );
+		$this->assertStringContainsString( '<div class="pa-card pa-adblock">', $html );
+		$this->assertStringNotContainsString( 'Google Analytics isn', $html );
+
+		$_GET = [ 'tab' => 'live' ];
+		$this->assertStringContainsString( 'Google Analytics isn', $this->html( fn() => $this->page()->render() ), 'The Google tabs still say so.' );
 	}
 
 	public function testTheDashboardWidgetIsTheCompactLivePanel(): void {

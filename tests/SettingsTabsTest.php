@@ -197,6 +197,12 @@ final class SettingsTabsTest extends TestCase {
 		$after = (string) ob_get_clean();
 		$this->assertStringContainsString( 'Counts start from WP Popular Posts&#039; all-time counts for 1,234 posts, copied', $after, 'Once copied, it says so…' );
 		$this->assertStringContainsString( 'Copy WP Popular Posts&#039; counts again', $after, '…and can do it again.' );
+		$this->assertStringNotContainsString( 'had stopped counting', $after, 'Copied while it was counting: nothing more to say.' );
+
+		Functions\when( 'get_option' )->alias( fn( $name, $default = false ) => Options::OPTION === $name ? $this->stored : ( 'precision_analytics_views_imported' === $name ? [ 'at' => 1_760_000_000, 'posts' => 1234, 'from' => 1_760_000_000 - 9 * 86400 ] : $default ) );
+		ob_start();
+		( new ShortcodeBuilder( new Options() ) )->render();
+		$this->assertStringContainsString( 'WP Popular Posts had stopped counting Sep 30; the views counted after that were kept.', (string) ob_get_clean(), 'Copied after it was turned off: when it stopped.' );
 
 		$this->viewsDb( false );
 		ob_start();

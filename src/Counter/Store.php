@@ -256,33 +256,58 @@ final class Store {
 
 	/**
 	 * Start each post's all-time total from WP Popular Posts' all-time count
-	 * (its wp_popularpostsdata table): that count becomes the base, and the
-	 * views this counter had added to those posts go (WP Popular Posts,
-	 * counting alongside, has them too). Posts it has no count for keep
+	 * (its wp_popularpostsdata table): that count becomes the base, and of
+	 * the views this counter had added to those posts, only those after WP
+	 * Popular Posts' last recorded view stay — it has the earlier ones too.
+	 * Copied while it is still counting, that is next to none; copied after
+	 * it was turned off, every view since, from the hours kept (KEEP_DAYS;
+	 * the hour it stopped in pro rata). Posts it has no count for keep
 	 * theirs. Null when its table isn't there or the copy failed; else how
 	 * many posts got a count.
 	 */
-	public static function importWpp(): ?int {
+	public static function importWpp( ?int $now = null ): ?int {
 		global $wpdb;
 		$wpp = self::wppTable();
 		if ( ! self::totalsExist() || ! self::wppExists() ) {
 			return null;
 		}
+		$now    = $now ?? time();
+		$stop   = self::wppStopped( $now );
+		$hour   = self::hourOf( $stop );
+		$end    = min( $now, $hour + 3600 );
+		$share  = $end > $hour ? ( $end - $stop ) / ( $end - $hour ) : 0.0; // Of the views counted in the hour it stopped in, the part after.
 		$types  = Counter::postTypes();
+		$table  = self::table();
 		$totals = self::totalsTable();
 		$in     = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		$copied = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in is a list of %s placeholders.
-				"INSERT INTO {$totals} (post_id, base, views) SELECT d.postid, d.pageviews, 0 FROM {$wpp} d INNER JOIN {$wpdb->posts} p ON p.ID = d.postid WHERE d.pageviews > 0 AND p.post_type IN ({$in}) ON DUPLICATE KEY UPDATE base = VALUES(base), views = 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				$types
+				"INSERT INTO {$totals} (post_id, base, views) SELECT d.postid, d.pageviews, COALESCE(h.since, 0) FROM {$wpp} d INNER JOIN {$wpdb->posts} p ON p.ID = d.postid LEFT JOIN (SELECT post_id, SUM(IF(hour = %d, ROUND(views * %f), views)) AS since FROM {$table} WHERE hour >= %d GROUP BY post_id) h ON h.post_id = d.postid WHERE d.pageviews > 0 AND p.post_type IN ({$in}) ON DUPLICATE KEY UPDATE base = VALUES(base), views = VALUES(views)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				array_merge( [ $hour, $share, $hour ], $types )
 			)
 		);
 		if ( false === $copied ) {
 			return null;
 		}
 		$posts = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpp} d INNER JOIN {$wpdb->posts} p ON p.ID = d.postid WHERE d.pageviews > 0 AND p.post_type IN ({$in})", $types ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-		update_option( self::IMPORTED_OPTION, [ 'at' => time(), 'posts' => $posts ], false );
+		update_option( self::IMPORTED_OPTION, [ 'at' => $now, 'posts' => $posts, 'from' => $stop ], false );
 		return $posts;
+	}
+
+	/**
+	 * When WP Popular Posts recorded its last view: its newest last_viewed,
+	 * written in the site's time zone. Never after $now; $now when there's
+	 * none to read (nothing then carries over).
+	 */
+	private static function wppStopped( int $now ): int {
+		global $wpdb;
+		$last = (string) $wpdb->get_var( 'SELECT MAX(last_viewed) FROM ' . self::wppTable() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery
+		try {
+			$at = '' === $last ? $now : ( new \DateTimeImmutable( $last, wp_timezone() ) )->getTimestamp();
+		} catch ( \Exception $e ) {
+			$at = $now;
+		}
+		return $at > 0 ? min( $now, $at ) : $now; // A zero date says nothing.
 	}
 
 	/**

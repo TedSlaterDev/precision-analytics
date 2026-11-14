@@ -64,8 +64,8 @@ final class Tracking implements ModuleInterface {
 	}
 
 	public function bodyNoscript(): void {
-		if ( ! $this->renderedGtm ) {
-			return;
+		if ( ! $this->renderedGtm || $this->consent->untilGranted() ) {
+			return; // Waiting for consent: without scripts no banner can grant it, so no container either.
 		}
 		$id = trim( $this->options->str( 'general.gtm_id' ) );
 		if ( '' !== $id ) {

@@ -39,6 +39,34 @@ final class Consent {
 	}
 
 	/**
+	 * Whether Google's tag waits for consent (Google's "basic" Consent Mode):
+	 * it isn't loaded until analytics consent is granted, so nothing reaches
+	 * Google before that — not even the cookieless pings the tag sends while
+	 * consent is denied. Needs Consent Mode on and analytics denied by default.
+	 */
+	public function untilGranted(): bool {
+		return $this->enabled() && $this->options->bool( 'consent.until_granted' ) && 'denied' === $this->state( 'consent.analytics_default' );
+	}
+
+	/**
+	 * The JS that runs $load once, when analytics consent is granted: by a
+	 * banner through updateConsent(), by one calling gtag("consent","update")
+	 * itself, or by a granted default with no region — before this script (a
+	 * banner earlier in <head>) or after it. Each gtag() call is one entry on
+	 * the dataLayer, so it checks the entries already there and wraps push()
+	 * for the rest. A default scoped to regions doesn't count: without
+	 * Google's tag, the visitor's region isn't known.
+	 */
+	public static function loaderJs( string $load ): string {
+		return '(function(w){var l=w.dataLayer=w.dataLayer||[],on=0;'
+			. 'function ok(a){return !!a&&a[0]==="consent"&&!!a[2]&&(a[1]==="update"||(a[1]==="default"&&!a[2].region))&&a[2].analytics_storage==="granted";}'
+			. 'function go(){if(on){return;}on=1;' . $load . '}'
+			. 'for(var i=0;i<l.length;i++){if(ok(l[i])){go();break;}}'
+			. 'if(!on){var p=l.push;l.push=function(){var r=p.apply(l,arguments);for(var k=0;k<arguments.length;k++){if(ok(arguments[k])){go();}}return r;};}'
+			. '})(window);';
+	}
+
+	/**
 	 * The `consent default` (and optional url_passthrough) JS, or '' if disabled.
 	 * Assumes the caller has already defined the `gtag()` shim.
 	 */
@@ -87,7 +115,10 @@ final class Consent {
 			'wait_for_update'    => max( 0, $this->options->int( 'consent.wait_for_update', 500 ) ),
 		];
 
-		if ( $this->options->bool( 'consent.eea_only' ) ) {
+		// Waiting for consent, "EEA only" can't apply: its worldwide grant would
+		// load the tag for everyone, and without the tag a visitor's region isn't
+		// known. The banner decides whom to ask.
+		if ( $this->options->bool( 'consent.eea_only' ) && ! $this->untilGranted() ) {
 			$restricted['region'] = self::REGIONS;
 			$commands             = [ self::GRANTED_ALL, $restricted ];
 		} else {

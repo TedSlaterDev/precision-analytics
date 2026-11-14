@@ -519,10 +519,23 @@ db()->query( sprintf( 'DELETE FROM wp_pa_pageviews WHERE post_id = %d AND hour =
 $vc_tab = http( 'GET', $home . '/wp-admin/admin.php?page=precision-analytics&tab=shortcodes', null, [], UA, $jar )['body'];
 ok( str_contains( $vc_tab, 'id="pa-view-counts"' ) && ! str_contains( $vc_tab, 'precision_analytics_import_views' ), 'the Shortcode builder tab explains [pa_views]; no WP Popular Posts, nothing to copy' );
 db()->query( 'CREATE TABLE wp_popularpostsdata (postid bigint(20) NOT NULL, day datetime NOT NULL, last_viewed datetime NOT NULL, pageviews bigint(20) DEFAULT 1, PRIMARY KEY (postid))' );
-db()->query( sprintf( "INSERT INTO wp_popularpostsdata VALUES (%d, NOW(), NOW(), 1000), (%d, NOW(), NOW(), 500), (999999, NOW(), NOW(), 40)", $pid, $tid ) );
+// Turned off two and a half hours before the counter's hour: its last view, in the site's time zone (UTC+14 here) as it writes them.
+$vc_stop = $hour - 2 * 3600 - 1800;
+$vc_last = wp_eval( 'echo wp_date( "Y-m-d H:i:s", ' . $vc_stop . ' );' );
+db()->query( sprintf( "INSERT INTO wp_popularpostsdata VALUES (%d, '%s', '%s', 1000), (%d, '%s', '%s', 500), (999999, '%s', '%s', 40)", $pid, $vc_last, $vc_last, $tid, $vc_last, gmdate( 'Y-m-d H:i:s', $vc_stop - 86400 ), $vc_last, $vc_last ) );
+// The counter's hours for the promoted post around then: 7 views before it stopped, 10 in the hour it stopped in (half way), 20 after — and 1 this hour.
+db()->query( sprintf( 'INSERT INTO wp_pa_pageviews (post_id, hour, views, samples) VALUES (%1$d, %2$d, 7, 7), (%1$d, %3$d, 10, 10), (%1$d, %4$d, 20, 20)', $tid, $hour - 4 * 3600, $hour - 3 * 3600, $hour - 2 * 3600 ) );
 $vc_imported = views_form( 'precision_analytics_import_views' );
 ok( 302 === $vc_imported['status'] && str_contains( $vc_imported['headers']['location'] ?? '', 'pa_views_import=done' ), 'with WP Popular Posts there, "Start from WP Popular Posts\' counts" copies them', ( $vc_imported['headers']['location'] ?? '' ) . ' ' . $vc_imported['status'] );
-ok( 1000 === view_total( $pid ) && 500 === view_total( $tid ) && -1 === view_total( 999999 ), 'its count becomes each post\'s total (the counter\'s own views for them go: WP Popular Posts had them too); a post this site doesn\'t have is skipped', json_encode( [ view_total( $pid ), view_total( $tid ) ] ) );
+ok( 1003 === view_total( $pid ) && 526 === view_total( $tid ) && -1 === view_total( 999999 ), 'its count becomes each post\'s base, and the counter\'s views after its last recorded view stay: 1000 + 3, 500 + 5 (the later half of the hour it stopped in) + 20 + 1 — the 7 before go; a post this site doesn\'t have is skipped', json_encode( [ view_total( $pid ), view_total( $tid ) ] ) );
+$vc_note = http( 'GET', $home . '/wp-admin/admin.php?page=precision-analytics&tab=shortcodes', null, [], UA, $jar )['body'];
+ok( $vc_stop === (int) wp_eval( 'echo get_option( "precision_analytics_views_imported" )["from"] ?? 0;' ) && str_contains( $vc_note, 'WP Popular Posts had stopped counting' ), '…read in the site\'s time zone, and the tab says when it stopped', wp_eval( 'echo wp_json_encode( get_option( "precision_analytics_views_imported" ) );' ) );
+// Copied while it is still counting (its last view now — a clock a little ahead never counts as later): the counter's own views for its posts go.
+$vc_now = wp_eval( 'echo wp_date( "Y-m-d H:i:s", time() + 60 );' );
+db()->query( sprintf( "UPDATE wp_popularpostsdata SET last_viewed = '%s' WHERE postid = %d", $vc_now, $pid ) );
+views_form( 'precision_analytics_import_views' );
+ok( 1000 === view_total( $pid ) && 500 === view_total( $tid ), 'copied again while it is still counting, its counts stand alone (WP Popular Posts had the counter\'s views too)', json_encode( [ view_total( $pid ), view_total( $tid ) ] ) );
+db()->query( sprintf( 'DELETE FROM wp_pa_pageviews WHERE post_id = %d AND hour < %d', $tid, $hour ) ); // Not for the trending checks below.
 ok( str_contains( http( 'GET', $home . '/wp-admin/admin.php?page=precision-analytics&tab=shortcodes', null, [], UA, $jar )['body'], 'all-time counts for 2 posts, copied' ), '…and the tab says so' );
 count_view( $tid ); // The promoted post has had its 3 beacons from this network this hour (the cap).
 ok( 501 === view_total( $tid ), 'a view after that adds to it' );
@@ -684,9 +697,101 @@ wp_eval( 'foreach ( ' . var_export( $made, true ) . ' as $id ) { wp_delete_post(
 db()->query( 'DELETE FROM wp_pa_pageviews WHERE post_id IN (' . implode( ',', array_map( 'intval', $made ) ) . ')' );
 db()->query( 'DELETE FROM wp_pa_view_totals WHERE post_id IN (' . implode( ',', array_map( 'intval', $made ) ) . ')' );
 
+echo "== Ad blocking ==\n";
+/** A site view counter beacon carrying the ad-block checks' flags, as Counter::script() sends it once they're in. */
+function count_ab( int $post, mixed $ab, string $ua ): string {
+	return beacon( $post, '', $ua, json_encode( [ 'p' => $post, 'pv' => 1, 'r' => 1, 'n' => bin2hex( random_bytes( 5 ) ), 'ab' => $ab ] ) );
+}
+/** @return array<int,array{0:string,1:int,2:int,3:int}> [day, device, flags, samples], by device then flags. */
+function adblock_rows(): array {
+	$out = [];
+	if ( table_exists( 'wp_pa_adblock' ) ) {
+		foreach ( db()->query( 'SELECT day, device, flags, samples FROM wp_pa_adblock ORDER BY day, device, flags' ) as $row ) {
+			$out[] = [ (string) $row['day'], (int) $row['device'], (int) $row['flags'], (int) $row['samples'] ];
+		}
+	}
+	return $out;
+}
+/** The counter's inline script on a page. */
+function counter_js( string $html ): string {
+	return preg_match( '/<script[^>]*id="precision-analytics-counter"[^>]*>(.*?)<\/script>/s', $html, $m ) ? $m[1] : '';
+}
+$phone  = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+$tablet = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+$probe  = 'https://pagead2.googlesyndication.com/pagead/show_ads.js';
+// Fresh posts: one network may add only 3 counted views to a post an hour, and the sections above used those of the fixtures.
+$abp = array_map( static fn( $i ) => (int) wp_eval( 'echo wp_insert_post( [ "post_title" => "Ad-block check ' . $i . '", "post_status" => "publish", "post_content" => "Text." ] );' ), [ 1, 2, 3, 4 ] );
+
+save_settings( 'reporting', [ 'counter' => [ 'enabled' => '1', 'rate' => '1' ] ] );
+$js = counter_js( http( 'GET', $posts['promoted']['url'] )['body'] );
+ok( '' !== $js && ! str_contains( $js, 'visibilitychange' ) && ! str_contains( $js, 'googlesyndication' ), 'off (the default): the counter script runs no checks', substr( $js, 0, 120 ) );
+ok( 'counted-view' === count_ab( $abp[0], 9, UA . ' AB-0' ) && ! table_exists( 'wp_pa_adblock' ), 'off: a page cached while it was on still counts its view; its flags are dropped (no table)' );
+
+$saved = save_settings( 'reporting', [ 'counter' => [ 'enabled' => '1', 'rate' => '1', 'adblock' => '1', 'adblock_cookie' => 'member=1' ] ] );
+ok( 302 === $saved['status'] && table_exists( 'wp_pa_adblock' ) && '1' === wp_eval( 'echo get_option( "precision_analytics_adblock_db" );' ), 'turning it on in Settings → Reporting saves and creates wp_pa_adblock (schema 1)', (string) $saved['status'] );
+$keys = [];
+foreach ( db()->query( "SHOW INDEX FROM wp_pa_adblock WHERE Key_name = 'PRIMARY'" ) as $row ) {
+	$keys[] = $row['Column_name'];
+}
+ok( [ 'day', 'device', 'flags' ] === $keys, '…keyed by day, device and flags', json_encode( $keys ) );
+$tab = http( 'GET', $home . '/wp-admin/admin.php?page=precision-analytics&tab=reporting', null, [], UA, $jar )['body'];
+ok( (bool) preg_match( '/name="precision_analytics\[counter\]\[adblock\]"[^>]*checked/', $tab ) && str_contains( $tab, 'value="member=1"' ), 'the Reporting tab shows both settings as saved' );
+
+$js = counter_js( http( 'GET', $posts['promoted']['url'] )['body'] );
+ok( str_contains( $js, 'Banner300x250 Ad728x90' ) && str_contains( $js, json_encode( $probe ) ) && str_contains( $js, ',P2=' . json_encode( 'https://tpc.googlesyndication.com/sodar/sodar2.js' ) . ',' ) && str_contains( $js, ',C="member=1";' ) && str_contains( $js, '(b,s);' ), 'on: the counter script carries the checks — the bait, both ad requests, the cookie — and sends through them', substr( $js, 0, 160 ) );
+ok( ! preg_match( '/adsbygoogle/i', $js ) && ! str_contains( $js, 'getOwnPropertyDescriptor' ), '…never spelling what an anti-adblock rule aborts inline scripts on' );
+
+$day = wp_eval( 'echo wp_date( "Y-m-d" );' );
+$got = [
+	count_ab( $abp[0], 9, UA . ' AB-1' ),
+	count_ab( $abp[1], 9, UA . ' AB-2' ),
+	count_ab( $abp[1], 0, $phone . ' AB-3' ),
+	count_ab( $abp[2], 2 | 8 | 16, $tablet . ' AB-4' ),
+	count_ab( $abp[2], 16, UA . ' AB-5' ),
+	count_ab( $abp[3], '9', UA . ' AB-6' ),
+	count_ab( $abp[3], 128, UA . ' AB-7' ),
+	count_view( $abp[3], UA . ' AB-8' ),
+];
+ok( array_fill( 0, 8, 'counted-view' ) === $got, 'every view counts, valid flags or not', json_encode( $got ) );
+$drafted = [ count_ab( (int) $posts['draft']['id'], 9, UA . ' AB-9' ), count_ab( $abp[3], 9, 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' ) ];
+ok( [ 'not-counted', 'bot' ] === $drafted, 'a draft\'s and a bot\'s aren\'t counted', json_encode( $drafted ) );
+ok( [ [ $day, 0, 9, 2 ], [ $day, 1, 0, 1 ], [ $day, 2, 26, 1 ] ] === adblock_rows(), 'the tally: valid flag sets of counted views only, by the site\'s day and the device the browser names (real MySQL)', json_encode( adblock_rows() ) );
+
+// The report: no Google needed. 3 of 4 block ads (two hid the bait, one refused the request); 1 of the 3 with Google's tag blocked it.
+$report = http( 'GET', $home . '/wp-admin/admin.php?page=precision-analytics-reports&tab=adblock&range=7', null, [], UA, $jar )['body'];
+ok( str_contains( $report, '<div class="pa-card pa-adblock">' ) && str_contains( $report, '<strong>75.0%</strong> block ads' ) && str_contains( $report, '<strong>33.3%</strong> block Google' ), 'Reports → Ad blocking shows the shares', '' );
+ok( str_contains( $report, '<strong>75.0%</strong> block ads <span class="description">(likely 30.1–95.4%)</span>' ) && str_contains( $report, '<p class="pa-few">Too few views to go on yet' ), '…with the likely range (Wilson, 3 of 4), and a "too few views" note under 30' );
+ok( str_contains( $report, '<th scope="row">Desktop</th><td class="num">2</td><td class="num" title="Likely 34.2–100.0%"><strong>100.0%</strong></td>' ) && str_contains( $report, '<th scope="row">Phone</th><td class="num">1</td><td class="num" title="Likely 0.0–79.3%"><strong>0.0%</strong></td>' ) && str_contains( $report, '<th scope="row">Tablet</th><td class="num">1</td><td class="num" title="Likely 20.7–100.0%"><strong>100.0%</strong></td>' ), '…by device, each with its likely range on hover' );
+ok( str_contains( $report, '<th scope="row">All</th><td class="num pa-hide-sm">4</td><td class="num" title="0 views">0.0%</td><td class="num" title="2 views">50.0%</td><td class="num" title="1 view">25.0%</td><td class="num" title="1 view">25.0%</td></tr>' ) && str_contains( $report, '<th scope="row">Brave</th><td class="num pa-hide-sm">0</td><td class="num">—</td>' ) && str_contains( $report, '<h3>Brave and other browsers</h3>' ), '…which check caught them (two by the bait alone, one by the request alone), and Brave apart' );
+ok( str_contains( $report, 'With “member=1”' ) && 5 === substr_count( $report, '<svg class="pa-bars"' ) && 7 === substr_count( $report, '<rect ' ) / 5, '…the cookie segment, and a bar a day for each signal', (string) substr_count( $report, '<rect ' ) );
+
+// The endpoint puts back a table that went missing, as the counter's own does.
+db()->query( 'DROP TABLE wp_pa_adblock' );
+ok( 'counted-view' === count_ab( $abp[2], 1, UA . ' AB-10' ) && [ [ $day, 0, 1, 1 ] ] === adblock_rows(), 'a dropped table is remade by the next view, and that view tallied', json_encode( adblock_rows() ) );
+
+// Pruned with the counter's hours, by the 5-minute cron, once a day: 400 days kept.
+$old  = wp_eval( 'echo wp_date( "Y-m-d", time() - 401 * 86400 );' );
+$kept = wp_eval( 'echo wp_date( "Y-m-d", time() - 399 * 86400 );' );
+table_exists( 'wp_pa_adblock' ) && db()->query( "INSERT INTO wp_pa_adblock (day, device, flags, samples) VALUES ('$old', 0, 0, 5), ('$kept', 0, 0, 6)" );
+wp_eval( 'delete_option( "precision_analytics_adblock_pruned" ); do_action( "precision_analytics_live_tally" );' );
+$days = array_column( adblock_rows(), 0 );
+ok( ! in_array( $old, $days, true ) && in_array( $kept, $days, true ) && ctype_digit( wp_eval( 'echo get_option( "precision_analytics_adblock_pruned" );' ) ), 'the cron prunes days older than 400, once a day', json_encode( $days ) );
+
+// A version change (an update) or activation makes the table when it's on.
+db()->query( 'DROP TABLE wp_pa_adblock' );
+wp_eval( 'delete_option( "precision_analytics_adblock_db" ); \\OrchardGrove\\PrecisionAnalytics\\Plugin::activate();' );
+ok( table_exists( 'wp_pa_adblock' ) && '1' === wp_eval( 'echo get_option( "precision_analytics_adblock_db" );' ), 'activating with it on creates the table' );
+
+// Leave it off for the clicks browser suite (its counter beacons stay immediate); the ad-block browser suite turns it on itself.
+save_settings( 'reporting', [ 'counter' => [ 'enabled' => '1', 'rate' => '1', 'adblock' => '0', 'adblock_cookie' => 'member=1' ] ] );
+ok( ! str_contains( counter_js( http( 'GET', $posts['promoted']['url'] )['body'] ), 'visibilitychange' ), 'turned off again: the checks go from the page' );
+wp_eval( 'foreach ( ' . var_export( $abp, true ) . ' as $id ) { wp_delete_post( (int) $id, true ); }' );
+db()->query( 'DELETE FROM wp_pa_pageviews WHERE post_id IN (' . implode( ',', $abp ) . ')' );
+db()->query( 'DELETE FROM wp_pa_view_totals WHERE post_id IN (' . implode( ',', $abp ) . ')' );
+
 echo "== PHP errors ==\n";
 $log  = is_file( "$E/debug.log" ) ? (string) file_get_contents( "$E/debug.log" ) : '';
-$ours = array_filter( explode( "\n", $log ), static fn( $l ) => str_contains( $l, 'precision-analytics' ) && ! str_contains( $l, "wp_pa_clicks' doesn't exist" ) );
+$ours = array_filter( explode( "\n", $log ), static fn( $l ) => str_contains( $l, 'precision-analytics' ) && ! str_contains( $l, "wp_pa_clicks' doesn't exist" ) && ! str_contains( $l, "wp_pa_adblock' doesn't exist" ) );
 ok( [] === $ours, 'no PHP notices/warnings from the plugin', implode( "\n", array_slice( $ours, 0, 5 ) ) );
 
 echo $fails ? "\n$fails FAILED\n" : "\nALL PASSED\n";

@@ -4,7 +4,7 @@ Tags: google analytics, ga4, analytics, custom dimensions, consent mode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.18
+Stable tag: 0.10.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -42,7 +42,9 @@ data never passes through anyone else's servers.
   90%).
 * **Consent Mode v2** (Advanced) — for EEA/UK visitors: emit Google's consent
   defaults (denied in the EEA by default) and expose a one-call JS hook so any
-  consent banner can grant. Off by default; US sites leave it off.
+  consent banner can grant. Optionally, load Google's tag only once the
+  visitor accepts, so nothing reaches Google before that. Off by default; US
+  sites leave it off.
 * **A reusable reporting layer** — a background sync pulls GA4 Data API reports
   on a schedule and caches them, so the `[pa_popular_posts]` shortcode/block and
   the `pa_popular_posts()` template tag can show things like "most popular post
@@ -53,7 +55,7 @@ data never passes through anyone else's servers.
   (posts only; the last 6 hours, today, yesterday, 7 or 30 days — views, users and
   engagement, run up to now with Google's live report, or from this site's own
   counter), **Traffic sources** (channels, referrers, devices, countries,
-  over the same ranges) and **Outgoing clicks**. Authors get their own numbers: a "Your posts"
+  over the same ranges), **Outgoing clicks** and **Ad blocking**. Authors get their own numbers: a "Your posts"
   dashboard widget (month to date, or the last 24 hours, 7 or 30 days: the period's new posts
   first, then older posts still being read) and a "Views" column on the Posts
   screen (views since each post was published). Both are kept current with
@@ -69,6 +71,10 @@ data never passes through anyone else's servers.
   WordPress Popular Posts' (1 in 100 views by default sends one tiny request,
   counted as 100), kept in your database by the hour for 35 days. Off by
   default.
+* **Ad-blocking measurement** — what share of your readers block ads (and
+  Google's tag, so GA4 never sees them), measured on your own site from the
+  site view counter's sampled views: overall, by device, by signal, day by
+  day, and for readers with a cookie you name (members, say). Off by default.
 * **Outgoing clicks** — count clicks on the outbound links inside selected posts
   (for example, affiliate links in sponsored posts), chosen by author, category
   or tag. Only links written into the post count — never share buttons,
@@ -204,6 +210,33 @@ hour for 35 days in a `pa_pageviews` table.
 Each counted view is one request to WordPress: at 1 in 100, a site with a
 million views a day gets about 10,000 a day. Purge the page cache after turning
 it on so cached pages carry the counter.
+
+= How much of my audience blocks ads? =
+
+Turn on Settings → Reporting → Site view counter → Measure ad blocking, purge
+the page cache, and see Reports → Ad blocking (it needs no Google connection).
+On the views the counter samples, the reader's browser runs a few checks
+before the counter's request goes: whether a bait element carrying common ad
+class names is hidden, whether either of two requests to Google's ad servers
+is refused, whether the browser is Brave, and whether Google's tag loaded.
+"Block ads" means the bait was hidden or an ad request refused (Brave's
+standard Shields refuse only the second). Readers who allow ads on
+your site (an exception, or a blocker paused here) count as not blocking;
+Firefox's strict tracking protection, private windows and DNS-level blockers
+count as blocking, from the refused request. The counter's request waits up to
+2.5 seconds for the checks; a reader who leaves sooner is still counted, just
+without them. Nothing about the reader is stored: only, per day and device
+(desktop, phone, tablet), how many sampled views showed each combination of
+signals, kept for 400 days. Each share comes with its likely range, which
+narrows as more views are checked: on a small site, count every view (1 in 1)
+and read the 30- or 90-day range. To compare members with everyone else, name a
+cookie they have (one scripts can read) under "Compare readers with this
+cookie"; a cookie another script sets during the view counts if it is there
+when the view is sent. The report also shows which check caught readers (both,
+the bait alone, the request alone) and Brave apart from other browsers.
+Developers can change the ad requests checked with the
+`precision_analytics/adblock_probe_url` and
+`precision_analytics/adblock_probe2_url` filters.
 
 = What are the reader features? =
 
@@ -357,6 +390,98 @@ once, and each network is capped however many browsers it claims to be. No IP
 addresses are stored.
 
 == Changelog ==
+
+= 0.10.4 =
+* New: Reports → Ad blocking shows which check caught readers (both checks,
+  the bait alone, the request alone, or neither), overall, by device and for
+  Brave and other browsers, and splits Brave readers from the rest. Readers
+  caught by one check alone point to something other than an ad-blocking
+  extension, which usually does both.
+* New: a second ad request, to another of Google's ad hosts, which Brave's
+  standard Shields refuse. Brave blocks ads by default, but it lets the first
+  request through and leaves the bait alone, so until now most Brave readers
+  counted as not blocking. A request blocker refuses both; clean browsers
+  answer both. Developers can change or turn off the second request with the
+  `precision_analytics/adblock_probe2_url` filter.
+
+= 0.10.3 =
+* Fix: ad-block measurement missed the cookie you compare readers by when
+  another script set it during the view (a membership or consent callback a
+  second or so in): it read cookies only as its checks started. It now reads
+  them again as the view is sent, so those readers land in the right segment
+  from their first view. A cookie set after that still shows from the next
+  view.
+
+= 0.10.2 =
+* Fix: Reports → Ad blocking showed "0.0% (± 0.0)" from a handful of views,
+  as if certain. The headline now gives a likely range (a Wilson interval:
+  none of 4 views is "likely 0.0–49.0%"), which stays honest with few views
+  and never runs past 0 or 100%. Each "Block ads" figure in the tables shows
+  its range on hover, and under 30 checked views the report says there are too
+  few to go on yet.
+
+= 0.10.1 =
+* Fix: Reports → Ad blocking printed a time with each day ("Oct. 31, 2026
+  7:00 am – Nov. 6, 2026 6:00 am") on sites whose date format includes one.
+  Days now show as dates only, in the site's time zone.
+
+= 0.10.0 =
+* New: ad-blocking measurement (Settings → Reporting, under the site view
+  counter; off by default). The views the counter samples check, in the
+  reader's browser, whether ads are blocked — a bait element hidden, a request
+  to Google's ad server refused — whether the browser is Brave, whether
+  Google's tag was blocked, and, optionally, whether the reader has a cookie
+  you name, and send the result with the counter's own request (no extra
+  request to your site; it waits up to 2.5 seconds, and goes at once if the
+  reader leaves). New Reports → Ad blocking tab, which needs no Google
+  connection: the share that block ads (with its margin), each signal, Brave,
+  Google's tag blocked, by device, with and without the cookie, and day by
+  day, over 7, 30 or 90 days. Tallies are kept per day and device for 400
+  days in a new `pa_adblock` table, which uninstalling removes.
+
+= 0.9.22 =
+* New: `pa_post_views_between( $post_ids, $from, $to )` — posts' views from
+  one date to another ('Y-m-d', both days included, on Google's calendar: the
+  GA4 property's time zone), made like the Views column's: Google's count
+  over the period, topped up with the views it hasn't processed yet when the
+  period runs to today, and the site view counter standing in where Google
+  came up short or couldn't answer (for the 35 days it keeps). For a monthly
+  report: `pa_post_views_between( $ids, '2026-10-01', '2026-10-31' )`. A
+  period ending after today ends today. A period that ended a few days ago
+  is settled, so its counts are kept a day; one still running, an hour.
+
+= 0.9.21 =
+* New: `pa_post_views( $post_ids )` — the figures the Posts list's Views
+  column shows (views since publication from Google, topped up with the views
+  it hasn't processed yet, and the site view counter standing in where Google
+  came up short or couldn't answer), as post ID => views, for a theme template
+  such as an author report. Published posts only, up to 200 at a time; empty
+  while Reporting isn't connected. Google is asked about each post at most
+  once an hour, but it is asked whoever loads the page, so mind who can.
+
+= 0.9.20 =
+* Fix: "Start from WP Popular Posts' counts" (Shortcode builder → View counts)
+  dropped every view the site view counter had added to those posts, which is
+  only right while WP Popular Posts is still counting. Copied after it was
+  turned off, the views counted since its last recorded view were lost. Now
+  only the counter's views from before that last view are dropped, so the
+  copy works either way, within 35 days of turning WP Popular Posts off
+  (the counter keeps its hours that long). The card says when it had
+  stopped, and warns that deleting WP Popular Posts on the Plugins screen
+  removes its table.
+
+= 0.9.19 =
+* New: Settings → Advanced → Consent Mode → "Load Google's tag only after
+  consent". Google's tag (or the Tag Manager container) isn't loaded until the
+  visitor accepts analytics, so nothing reaches Google before that, or ever if
+  they decline. Without it, the tag loads on every page and, while consent is
+  denied, sets no cookies but still sends Google cookieless signals. It works
+  with banners that call `window.precisionAnalytics.updateConsent()` and with
+  those that send Google's own `gtag('consent', 'update', …)`, including a
+  banner that answered before the page's tracking code ran. With it on, the
+  denied defaults apply to every visitor ("EEA only" is ignored, because a
+  visitor's region isn't known before Google's tag loads), and Tag Manager's
+  `<noscript>` fallback is left out.
 
 = 0.9.18 =
 * Fixed: updating the plugin while reader features are off could, for the

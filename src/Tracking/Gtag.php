@@ -32,10 +32,18 @@ final class Gtag {
 		$js .= 'gtag("config",' . wp_json_encode( $measurement_id )
 			. ',' . self::configJson( $config ) . ');';
 
+		$src = 'https://www.googletagmanager.com/gtag/js?id=' . rawurlencode( $measurement_id );
+		if ( $this->consent->untilGranted() ) {
+			// The tag only once the visitor accepts; until then the calls above wait in the dataLayer.
+			$js .= Consent::loaderJs( 'var j=document.createElement("script");j.async=true;j.src=' . wp_json_encode( $src ) . ';j.id="precision-analytics-gtag-js";document.head.appendChild(j);' );
+			wp_print_inline_script_tag( $js, [ 'id' => 'precision-analytics-gtag' ] );
+			return;
+		}
+
 		wp_print_script_tag(
 			[
 				'async' => true,
-				'src'   => 'https://www.googletagmanager.com/gtag/js?id=' . rawurlencode( $measurement_id ),
+				'src'   => $src,
 				'id'    => 'precision-analytics-gtag-js',
 			]
 		);

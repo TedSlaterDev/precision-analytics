@@ -267,6 +267,27 @@ ok(cells.length > 3 && cells.every((c) => /^[\d,]+$/.test(c)), 'Views filled in 
 ok((await page.locator('th#pa_views').textContent()).trim() === 'Views', 'the column is called "Views" (since publication)');
 const topped = await page.locator('[data-pa-post]').evaluateAll((els) => els.filter((el) => /^Includes about 15 views since/.test(el.title)).map((el) => el.getAttribute('data-pa-post')));
 ok(topped.length === 1, 'the first post is topped up with its 15 live views, and says so', JSON.stringify(topped));
+// Hold the live tally still (just polled: none for 5 minutes) and read the column again, so the
+// figures compared below can't move between one read and the next.
+wp(`$s = get_option( 'precision_analytics_live_tally' ); if ( is_array( $s ) ) { $s['polled'] = time(); update_option( 'precision_analytics_live_tally', $s, false ); }`);
+await page.reload();
+await page.waitForFunction(() => [...document.querySelectorAll('[data-pa-post]')].every((el) => el.textContent !== '…'), null, { timeout: 15000 });
+const shown = await page.locator('[data-pa-post]').evaluateAll((els) => els.map((el) => [el.getAttribute('data-pa-post'), el.textContent.replace(/,/g, '')]));
+const tagged = JSON.parse(wp(`echo wp_json_encode( pa_post_views( [ ${shown.map(([id]) => Number(id)).join(',')}, 999999 ] ) );`) || '{}');
+ok(shown.length > 3 && shown.every(([id, n]) => String(tagged[id]) === n) && !('999999' in tagged), 'pa_post_views() gives a template the column\'s figures, topped up the same, with no one logged in (and nothing for a post that isn\'t there)', JSON.stringify([shown, tagged]));
+// pa_post_views_between(): Google's views over a period (the fake answers a fixed period with its own count per path).
+const shownIds = shown.map(([id]) => Number(id)).join(',');
+resetCalls();
+const past = JSON.parse(wp(`echo wp_json_encode( pa_post_views_between( [ ${shownIds} ], '2026-01-01', '2026-01-31' ) );`) || '{}');
+const pastWant = JSON.parse(wp(`$o = []; foreach ( [ ${shownIds} ] as $id ) { $o[ $id ] = 10 + crc32( (string) wp_parse_url( get_permalink( $id ), PHP_URL_PATH ) . '|2026-01-01|2026-01-31' ) % 90; } echo wp_json_encode( $o );`) || '{}');
+const pastAsked = () => calls().filter((c) => (c.to || []).includes('2026-01-31'));
+ok(shown.every(([id]) => past[id] === pastWant[id]) && pastAsked().length === 1 && pastAsked()[0].from[0] === '2026-01-01', 'pa_post_views_between(): a month gone by is Google\'s count for exactly those days, with nothing topped up, in one request', JSON.stringify([past, pastWant, pastAsked()]));
+wp(`pa_post_views_between( [ ${shownIds} ], '2026-01-01', '2026-01-31' );`);
+ok(pastAsked().length === 1, '…and asked again, it comes from the copy kept');
+const running = JSON.parse(wp(`$d = new DateTimeImmutable( 'now', \\OrchardGrove\\PrecisionAnalytics\\Reporting\\Explorer::zone( \\OrchardGrove\\PrecisionAnalytics\\Reporting\\Reports::hoursZone() ) ); echo wp_json_encode( [ 'from' => $d->format( 'Y-m-01' ), 'views' => pa_post_views_between( [ ${shownIds} ], $d->format( 'Y-m-01' ), '2099-12-31' ) ] );`) || '{}');
+const ranToday = calls().filter((c) => (c.from || []).includes(running.from) && (c.to || []).includes('today'));
+ok(shown.every(([id, n]) => String(running.views?.[id]) === n) && ranToday.length === 1, 'a period running to today (or past it) asks Google up to today, and is topped up as the column is', JSON.stringify([running, shown, ranToday]));
+ok(wp(`echo ( [] === pa_post_views_between( [ ${shownIds} ], '2026-02-30', '2026-03-01' ) && [] === pa_post_views_between( [ ${shownIds} ], '2099-01-01', '2099-01-31' ) && [] === pa_post_views_between( [ ${shownIds} ], '2026-03-01', '2026-02-01' ) ) ? 'none' : 'some';`) === 'none', '…and nothing for a date that isn\'t one, a period still to come, or one that ends before it starts');
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/posts-column-admin.png` });
 const row = page.locator('#the-list tr.type-post').first();
 const rowId = await row.getAttribute('id');

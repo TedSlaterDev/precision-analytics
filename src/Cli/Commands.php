@@ -6,6 +6,7 @@ namespace OrchardGrove\PrecisionAnalytics\Cli;
 use OrchardGrove\PrecisionAnalytics\Reporting\Reports;
 use OrchardGrove\PrecisionAnalytics\Reporting\Sync;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
+use OrchardGrove\PrecisionAnalytics\Tracking\Consent;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -49,7 +50,7 @@ final class Commands {
 		\WP_CLI::log( 'Transport:        ' . $transport );
 		\WP_CLI::log( 'Tracking ID:      ' . ( '' !== $id ? $id : '(not set)' ) );
 		\WP_CLI::log( 'Sampling:         ' . ( $options->bool( 'sampling.enabled' ) ? $options->int( 'sampling.rate', 100 ) . '%' : 'off (track everyone)' ) );
-		\WP_CLI::log( 'Consent Mode v2:  ' . ( $options->bool( 'consent.enabled' ) ? 'on' : 'off' ) );
+		\WP_CLI::log( 'Consent Mode v2:  ' . ( $options->bool( 'consent.enabled' ) ? ( ( new Consent( $options ) )->untilGranted() ? 'on (Google\'s tag waits for consent)' : 'on' ) : 'off' ) );
 		\WP_CLI::log( 'Reporting:        ' . ( $reports->isConfigured() ? 'configured' : 'not configured' ) );
 		\WP_CLI::log( 'GA4 property:     ' . ( '' !== $options->str( 'reporting.property_id' ) ? $options->str( 'reporting.property_id' ) : '(not set)' ) );
 

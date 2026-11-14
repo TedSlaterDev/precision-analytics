@@ -40,6 +40,8 @@ delete_option( 'precision_analytics_live_tally' );
 delete_option( 'precision_analytics_counter_db' );
 delete_option( 'precision_analytics_counter_pruned' );
 delete_option( 'precision_analytics_views_imported' );
+delete_option( 'precision_analytics_adblock_db' );
+delete_option( 'precision_analytics_adblock_pruned' );
 delete_option( 'precision_analytics_views_extra' );
 delete_option( 'precision_analytics_trending' );
 delete_option( 'precision_analytics_box_sources' ); // The box lists pages show (Trending::SOURCES_OPTION).
@@ -56,6 +58,9 @@ $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}pa_clicks, {$wpdb->prefix}pa_
 
 // The site view counter's hourly counts and all-time totals.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}pa_pageviews, {$wpdb->prefix}pa_view_totals" ); // phpcs:ignore WordPress.DB
+
+// The ad-block measurement's daily tally.
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}pa_adblock" ); // phpcs:ignore WordPress.DB
 
 // The fixed-name transients by API too: with a persistent object cache (Redis)
 // they live there, not in wp_options — the access token above all. Report

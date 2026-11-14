@@ -72,6 +72,15 @@ final class SettingsSanitizeTest extends TestCase {
 		$this->assertTrue( $out['clicks']['count_logged_in'] );
 	}
 
+	public function testAdBlockSettingsAreSanitizedAndKept(): void {
+		$out = $this->page( [] )->sanitize( [ 'counter' => [ 'enabled' => '0', 'adblock' => '1', 'adblock_cookie' => 'member=1' ] ] );
+		$this->assertTrue( $out['counter']['adblock'] );
+		$this->assertSame( 'member=1', $out['counter']['adblock_cookie'] );
+		$out = $this->page( [ 'counter' => [ 'adblock' => true, 'adblock_cookie' => 'member=1' ] ] )->sanitize( [ 'counter' => [ 'enabled' => '0', 'adblock' => '0' ] ] );
+		$this->assertFalse( $out['counter']['adblock'] );
+		$this->assertSame( 'member=1', $out['counter']['adblock_cookie'], 'Not submitted: kept.' );
+	}
+
 	public function testABlankOrOutOfRangeCounterRateKeepsTheStoredOne(): void {
 		$errors = [];
 		Functions\when( 'number_format_i18n' )->alias( static fn( $n ) => number_format( (float) $n ) );

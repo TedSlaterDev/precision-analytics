@@ -155,6 +155,59 @@ if ( ! function_exists( 'pa_get_views' ) ) {
 	}
 }
 
+if ( ! function_exists( 'pa_post_views' ) ) {
+	/**
+	 * Posts' views since publication, the figures the Posts list's Views
+	 * column shows: Google's count, topped up with the views it hasn't
+	 * processed yet (its live report, then the site view counter), the
+	 * counter standing in where Google came up short or couldn't answer.
+	 * Published posts only, up to 200 at a time; [] while Reporting isn't
+	 * connected. Each post is asked of Google at most once an hour — but it
+	 * is asked, whoever loads the page, so mind who can.
+	 *
+	 *   $views = pa_post_views( wp_list_pluck( $query->posts, 'ID' ) ); // [ post ID => views ]
+	 *
+	 * @param int[] $post_ids
+	 * @return array<int,int> post ID => views
+	 */
+	function pa_post_views( array $post_ids ): array {
+		$column = \OrchardGrove\PrecisionAnalytics\Reporting\AuthorViews::class;
+		if ( ! class_exists( $column ) || ! method_exists( $column, 'forTemplate' ) ) {
+			return [];
+		}
+		return $column::forTemplate( Plugin::instance()->options(), $post_ids );
+	}
+}
+
+if ( ! function_exists( 'pa_post_views_between' ) ) {
+	/**
+	 * Posts' views from one date to another — $from to $to, 'Y-m-d', both
+	 * days included, on Google's calendar (the GA4 property's time zone) —
+	 * made like the Views column's: Google's count over the period, topped
+	 * up with the views it hasn't processed yet when the period runs to
+	 * today, the site view counter standing in where Google came up short or
+	 * couldn't answer (it keeps 35 days). A period ending after today ends
+	 * today. Published posts only, up to 200 at a time; [] while Reporting
+	 * isn't connected, or for dates that aren't dates. Google is asked about
+	 * each post at most once an hour (once a day for a period that ended a
+	 * few days ago), whoever loads the page, so mind who can.
+	 *
+	 *   // October's views of the posts on this page:
+	 *   $views = pa_post_views_between( wp_list_pluck( $query->posts, 'ID' ), '2026-10-01', '2026-10-31' );
+	 *
+	 * @param int[] $post_ids
+	 * @return array<int,int> post ID => views
+	 */
+	function pa_post_views_between( array $post_ids, string $from, string $to ): array {
+		$column = \OrchardGrove\PrecisionAnalytics\Reporting\AuthorViews::class;
+		if ( ! class_exists( $column ) || ! method_exists( $column, 'period' ) ) {
+			return [];
+		}
+		$period = $column::period( $from, $to );
+		return null === $period ? [] : $column::forTemplate( Plugin::instance()->options(), $post_ids, $period );
+	}
+}
+
 if ( ! function_exists( 'pa_views' ) ) {
 	/**
 	 * Echo a post's view count as [pa_views] prints it, kept current on

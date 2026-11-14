@@ -7,6 +7,7 @@ use OrchardGrove\PrecisionAnalytics\Clicks\Clicks;
 use OrchardGrove\PrecisionAnalytics\Clicks\ReportPage;
 use OrchardGrove\PrecisionAnalytics\Clicks\Store;
 use OrchardGrove\PrecisionAnalytics\Cli\Commands;
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockStore;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\Counter\ViewCount;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
@@ -147,6 +148,9 @@ final class Plugin {
 			if ( $o->bool( 'counter.enabled' ) && class_exists( CounterStore::class ) ) {
 				CounterStore::maybeInstall();
 			}
+			if ( $o->bool( 'counter.enabled' ) && $o->bool( 'counter.adblock' ) && class_exists( AdBlockStore::class ) ) {
+				AdBlockStore::maybeInstall();
+			}
 		}
 	}
 
@@ -158,6 +162,9 @@ final class Plugin {
 		}
 		if ( $options->bool( 'counter.enabled' ) ) {
 			CounterStore::maybeInstall();
+			if ( $options->bool( 'counter.adblock' ) ) {
+				AdBlockStore::maybeInstall();
+			}
 		}
 		// Register the custom schedule inline so wp_schedule_event() accepts it
 		// regardless of hook order during the activation request.

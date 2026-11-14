@@ -6,6 +6,7 @@ namespace OrchardGrove\PrecisionAnalytics\Settings;
 use OrchardGrove\PrecisionAnalytics\Clicks\Endpoint;
 use OrchardGrove\PrecisionAnalytics\Clicks\Scope;
 use OrchardGrove\PrecisionAnalytics\Clicks\Store;
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockStore;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
@@ -382,6 +383,19 @@ final class SettingsPage implements ModuleInterface {
 					. esc_html__( 'Each counted view is one request to WordPress. At 1 in 100, a site with a million views a day gets about 10,000 a day — one every nine seconds. Purge the page cache after turning the counter on or changing N: cached pages keep the counter (and rate) they were built with until then.', 'precision-analytics' )
 					. '</div></td></tr>';
 				$this->counterEndpointCheck();
+				$this->help( __( 'Ad blocking', 'precision-analytics' ) );
+				$this->checkboxRow(
+					__( 'Measure ad blocking', 'precision-analytics' ),
+					'counter.adblock',
+					__( 'Each view the counter samples also checks, in the reader\'s browser, whether ads are blocked: whether a bait element is hidden, whether a request to Google\'s ad server is refused, whether the browser is Brave, and whether Google\'s tag loaded. The shares show under Reports → Ad blocking (kept 400 days). Needs the counter on. It adds up to two small requests to Google per sampled view, and the counter\'s request waits up to 2.5 seconds for the checks (it goes at once if the reader leaves sooner). Purge the page cache after turning it on.', 'precision-analytics' )
+				);
+				$this->inputRow(
+					__( 'Compare readers with this cookie', 'precision-analytics' ),
+					'counter.adblock_cookie',
+					'text',
+					'member=1',
+					__( 'Optional: the start of a cookie — its name, or name=value — such as a members\' or subscribers\' cookie, so the report can compare those readers with everyone else. Only whether the reader has it is recorded, never the cookie. Cookies scripts can\'t read (HttpOnly, like WordPress\'s login cookie) never match.', 'precision-analytics' )
+				);
 				break;
 
 			case 'clicks':
@@ -424,10 +438,11 @@ final class SettingsPage implements ModuleInterface {
 				$this->selectRow( __( 'Analytics storage default', 'precision-analytics' ), 'consent.analytics_default', $this->grantedDeniedChoices() );
 				$this->selectRow( __( 'Ads storage default', 'precision-analytics' ), 'consent.ad_default', $this->grantedDeniedChoices() );
 				$this->checkboxRow( __( 'EEA only (recommended)', 'precision-analytics' ), 'consent.eea_only', __( 'Keep this checked. Grants consent worldwide (including the US) and applies the denied defaults to EEA/UK/CH visitors only. Unchecking it denies everyone — including your US audience — until a banner grants consent.', 'precision-analytics' ) );
+				$this->checkboxRow( __( 'Load Google’s tag only after consent', 'precision-analytics' ), 'consent.until_granted', __( 'Off: Google’s tag loads on every page. While consent is denied it sets no cookies, but it still sends Google cookieless signals (Google’s “advanced” mode). On: the tag isn’t loaded at all until the visitor accepts analytics, so nothing reaches Google before that, or ever if they decline (“basic” mode, the stricter reading of EU rules). It then applies to every visitor and “EEA only” is ignored: a visitor’s region isn’t known before Google’s tag loads, so your banner decides whom to ask. Needs “Analytics storage default” set to Denied. With Tag Manager, the whole container waits.', 'precision-analytics' ) );
 				$this->checkboxRow( __( 'URL passthrough', 'precision-analytics' ), 'consent.url_passthrough', __( 'Preserve ad-click info across pages while consent is denied. Harmless to leave on.', 'precision-analytics' ) );
 				$this->inputRow( __( 'Wait for update (ms)', 'precision-analytics' ), 'consent.wait_for_update', 'number', '500', __( 'How long the tag waits for a consent decision before proceeding. 500 is typical.', 'precision-analytics' ) );
 				echo '<tr><td colspan="2"><div class="pa-inline-notice">'
-					. esc_html__( 'Only relevant when Consent Mode is on: your cookie banner must call window.precisionAnalytics.updateConsent({analytics_storage:"granted", ad_storage:"granted"}) after the visitor accepts — otherwise EEA visitors are never counted.', 'precision-analytics' )
+					. esc_html__( 'Only relevant when Consent Mode is on: your cookie banner must call window.precisionAnalytics.updateConsent({analytics_storage:"granted", ad_storage:"granted"}) after the visitor accepts (or send Google’s own gtag("consent","update", …), as most consent plugins do) — otherwise the visitors it asks are never counted.', 'precision-analytics' )
 					. '</div></td></tr>';
 
 				$this->section( 'pa-tuning', $sections['pa-tuning'], __( 'The defaults suit most sites, busy ones included.', 'precision-analytics' ) );
@@ -1024,9 +1039,12 @@ JS;
 			add_action( 'shutdown', [ self::class, 'refreshTrending' ] );
 		}
 
-		// …and the site view counter its own.
+		// …and the site view counter its own, and the ad-block tally its.
 		if ( ! empty( $merged['counter']['enabled'] ) ) {
 			CounterStore::maybeInstall();
+			if ( ! empty( $merged['counter']['adblock'] ) && class_exists( AdBlockStore::class ) ) {
+				AdBlockStore::maybeInstall();
+			}
 		}
 
 		// React to credential / interval changes.
@@ -1071,6 +1089,7 @@ JS;
 			'consent.analytics_default'        => 'enum:granted,denied',
 			'consent.ad_default'               => 'enum:granted,denied',
 			'consent.eea_only'                 => 'bool',
+			'consent.until_granted'            => 'bool',
 			'consent.url_passthrough'          => 'bool',
 			'consent.wait_for_update'          => 'intrange:0:10000',
 			'reporting.enabled'                => 'bool',
@@ -1090,6 +1109,8 @@ JS;
 			'clicks.view_sample'               => 'intrange:0:1000',
 			'counter.enabled'                  => 'bool',
 			'counter.rate'                     => 'intrange:1:1000',
+			'counter.adblock'                  => 'bool',
+			'counter.adblock_cookie'           => 'text',
 			'events.enabled'                   => 'bool',
 			'events.outbound_links'            => 'bool',
 			'events.file_downloads'            => 'bool',

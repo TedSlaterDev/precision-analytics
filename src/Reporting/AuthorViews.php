@@ -27,8 +27,8 @@ final class AuthorViews implements ModuleInterface {
 
 	private const NONCE = 'precision_analytics_author_views';
 
-	/** Most posts one column request may ask about. */
-	private const MAX_POSTS = 200;
+	/** Most posts one column request (or pa_post_views() call) may ask about. */
+	public const MAX_POSTS = 200;
 
 	public function __construct(
 		private Options $options,
@@ -706,7 +706,94 @@ final class AuthorViews implements ModuleInterface {
 				$ids[] = $id;
 			}
 		}
-		$result = $this->explorer->postViews( $ids );
+		$figures = $this->figures( $ids );
+		wp_send_json_success(
+			[
+				'views'       => (object) array_map( 'number_format_i18n', $figures['views'] ),
+				'tips'        => (object) $figures['tips'],
+				'fresh'       => $figures['fresh'],
+				'fresh_title' => null === $figures['through'] ? '' : sprintf(
+					/* translators: %s: date and/or time. */
+					__( 'Published after Google\'s latest figures (up to %s). Its views show once Google has processed them, usually within a few hours.', 'precision-analytics' ),
+					ReportsPage::when( $figures['through'] )
+				),
+				'stale'       => $figures['stale'], // Dims old figures; Google's notes only add to the tooltip.
+				'dim'         => $figures['dim'],   // The counter's stand-ins for Google: dimmed, post by post.
+				'title' => $figures['title'],
+				'error' => $figures['error'] ? ReportsPage::publicMessage( $figures['error'] ) : null,
+			]
+		);
+	}
+
+	/**
+	 * pa_post_views() and pa_post_views_between(): the published posts
+	 * among these (up to MAX_POSTS) and their figures, post ID => views; []
+	 * while Reporting isn't connected.
+	 *
+	 * @param int[]                                               $post_ids
+	 * @param array{start:string,end:string,from:int,to:int}|null $period   See period(); null: since publication.
+	 * @return array<int,int>
+	 */
+	public static function forTemplate( Options $options, array $post_ids, ?array $period = null ): array {
+		$reports = new Reports( $options );
+		$ids     = [];
+		foreach ( array_slice( array_values( array_unique( array_map( 'intval', $post_ids ) ) ), 0, self::MAX_POSTS ) as $id ) {
+			if ( $id > 0 && 'publish' === get_post_status( $id ) ) {
+				$ids[] = $id;
+			}
+		}
+		if ( ! $ids || ! $reports->isConfigured() ) {
+			return [];
+		}
+		$figures = ( new self( $options, $reports, new Explorer( $options, $reports ) ) )->figures( $ids, $period );
+		$out     = [];
+		foreach ( $figures['views'] as $id => $views ) {
+			$out[ (int) $id ] = (int) $views;
+		}
+		return $out;
+	}
+
+	/**
+	 * A period for figures(): $from to $to (Y-m-d, both days included) on
+	 * Google's calendar, ending today at the latest; null if either isn't a
+	 * date or it hasn't begun yet. 'from' and 'to': when its first day
+	 * starts and when the day after its last does.
+	 *
+	 * @return array{start:string,end:string,from:int,to:int}|null
+	 */
+	public static function period( string $from, string $to ): ?array {
+		$zone  = Explorer::zone( Reports::hoursZone() );
+		$start = \DateTimeImmutable::createFromFormat( '!Y-m-d', $from, $zone );
+		$end   = \DateTimeImmutable::createFromFormat( '!Y-m-d', $to, $zone );
+		if ( ! $start || ! $end || $start->format( 'Y-m-d' ) !== $from || $end->format( 'Y-m-d' ) !== $to ) {
+			return null;
+		}
+		$start = max( $start, new \DateTimeImmutable( '2015-08-14', $zone ) ); // The earliest date Google's Data API takes.
+		$end   = min( $end, ( new \DateTimeImmutable( 'now', $zone ) )->setTime( 0, 0 ) );
+		if ( $start > $end ) {
+			return null;
+		}
+		return [
+			'start' => $start->format( 'Y-m-d' ),
+			'end'   => $end->format( 'Y-m-d' ),
+			'from'  => $start->getTimestamp(),
+			'to'    => $end->modify( '+1 day' )->getTimestamp(),
+		];
+	}
+
+	/**
+	 * The Views column's figures for these published posts (the caller has
+	 * decided who may see them; also forTemplate()) — or, with a $period,
+	 * the same over that period only. 'views': post ID => views; 'tips',
+	 * 'dim' and 'fresh' (post IDs as strings) say how each figure was made;
+	 * 'through': where Google's figures end (null if unknown).
+	 *
+	 * @param int[]                                               $ids
+	 * @param array{start:string,end:string,from:int,to:int}|null $period See period(); null: since publication.
+	 * @return array{views:array<string,int>,tips:array<string,string>,dim:string[],fresh:string[],through:?int,stale:bool,title:string,error:?\WP_Error}
+	 */
+	public function figures( array $ids, ?array $period = null ): array {
+		$result = null === $period ? $this->explorer->postViews( $ids ) : $this->explorer->rangeViews( $ids, $period['start'], $period['end'] );
 
 		// Views since publication from Google, plus the views it hasn't
 		// processed yet, counted from where each Google figure ends: from its
@@ -721,17 +808,21 @@ final class AuthorViews implements ModuleInterface {
 		$through  = $result['views'] ? $this->explorer->dataThrough() : null;
 		$since    = [];
 		foreach ( array_keys( $result['views'] ) as $id ) {
-			$since[ $id ] = (int) ( $result['through'][ $id ] ?? 0 ) > 0 ? (int) $result['through'][ $id ] : (int) $through;
+			// A period that ended before today: Google's figures cover it, nothing to top up.
+			$since[ $id ] = (int) ( $result['through'][ $id ] ?? 0 ) > 0 ? (int) $result['through'][ $id ] : ( null === $period ? (int) $through : 0 );
 		}
 		$since   = array_filter( $since );
 		// Figures from an answer where Google grouped rows into "(other)" can be short: the counter's
-		// count since publication up to where the figure ends, where it shows Google's came up short.
+		// count since publication (or the period's start) up to where the figure ends (or the
+		// period does), where it shows Google's came up short.
 		$grouped = array_intersect_key( $result['views'], array_flip( (array) ( $result['grouped'] ?? [] ) ) );
 		$born    = [];
+		$ends    = [];
 		foreach ( array_keys( $grouped ) as $id ) {
-			$born[ $id ] = self::publishedAt( (int) $id );
+			$born[ $id ] = max( self::publishedAt( (int) $id ), (int) ( $period['from'] ?? 0 ) );
+			$ends[ $id ] = (int) ( $since[ $id ] ?? ( $period['to'] ?? 0 ) );
 		}
-		$floors = $grouped ? $this->counterFloor( $grouped, $born, array_intersect_key( $since, $grouped ) ) : [];
+		$floors = $grouped ? $this->counterFloor( $grouped, $born, $ends ) : [];
 		foreach ( $floors as $id => $span ) {
 			$result['views'][ $id ] = $span['views'];
 		}
@@ -744,20 +835,30 @@ final class AuthorViews implements ModuleInterface {
 		foreach ( $result['views'] as $id => $count ) {
 			$live                  = (int) ( $extra[ $id ]['live'] ?? 0 );
 			$own                   = (int) ( $extra[ $id ]['counter'] ?? 0 );
-			$views[ (string) $id ] = number_format_i18n( $count + $live + $own );
-			$tip                   = trim( ( isset( $floors[ $id ] ) ? $this->floorTip( $floors[ $id ]['first'], $since[ $id ] ) : '' ) . ( $live + $own > 0 ? ' ' . self::topUpTip( $live, $own, $since[ $id ] ) : '' ) );
+			$views[ (string) $id ] = $count + $live + $own;
+			$tip                   = trim( ( isset( $floors[ $id ] ) ? $this->floorTip( $floors[ $id ]['first'], $ends[ $id ] ) : '' ) . ( $live + $own > 0 ? ' ' . self::topUpTip( $live, $own, $since[ $id ] ) : '' ) );
 			if ( '' !== $tip ) {
 				$tips[ (string) $id ] = $tip;
 			}
 		}
 
 		// Google couldn't answer and had no copy of a post's figure: the
-		// counter's own total, if it has one, rather than nothing.
+		// counter's own total (over the period's hours, for a period), if it
+		// has one, rather than nothing.
 		$dim     = [];
 		$missing = $counting && $result['error'] ? array_diff( $ids, array_keys( $result['views'] ) ) : [];
-		foreach ( $missing ? CounterStore::totals( $missing ) : [] as $id => $total ) {
+		if ( $missing && null !== $period ) {
+			$bounds = [];
+			foreach ( $missing as $id ) {
+				$bounds[ $id ] = [ CounterStore::hourOf( max( self::publishedAt( (int) $id ), $period['from'] ) ), min( CounterStore::hourOf( time() ), $period['to'] - 3600 ) ];
+			}
+			$stand_ins = CounterStore::spans( $bounds );
+		} else {
+			$stand_ins = $missing ? CounterStore::totals( $missing ) : [];
+		}
+		foreach ( $stand_ins as $id => $total ) {
 			$dim[]                 = (string) $id;
-			$views[ (string) $id ] = number_format_i18n( $total['views'] );
+			$views[ (string) $id ] = (int) $total['views'];
 			$tips[ (string) $id ]  = sprintf(
 				/* translators: 1: date and/or time, 2: a number (1 in N views). */
 				__( 'Google couldn\'t answer, so this is this site\'s own count since %1$s (it samples 1 in %2$s views), not Google\'s figure.', 'precision-analytics' ),
@@ -790,22 +891,16 @@ final class AuthorViews implements ModuleInterface {
 				$fresh[] = (string) $id;
 			}
 		}
-		wp_send_json_success(
-			[
-				'views'       => (object) $views,
-				'tips'        => (object) $tips,
-				'fresh'       => $fresh,
-				'fresh_title' => null === $through ? '' : sprintf(
-					/* translators: %s: date and/or time. */
-					__( 'Published after Google\'s latest figures (up to %s). Its views show once Google has processed them, usually within a few hours.', 'precision-analytics' ),
-					ReportsPage::when( $through )
-				),
-				'stale'       => $stale, // Dims old figures; Google's notes only add to the tooltip.
-				'dim'         => $dim,   // The counter's stand-ins for Google: dimmed, post by post.
-				'title' => $title,
-				'error' => $result['error'] ? ReportsPage::publicMessage( $result['error'] ) : null,
-			]
-		);
+		return [
+			'views'   => $views,
+			'tips'    => $tips,
+			'dim'     => $dim,
+			'fresh'   => $fresh,
+			'through' => null === $through ? null : (int) $through,
+			'stale'   => $stale,
+			'title'   => $title,
+			'error'   => $result['error'] ?: null,
+		];
 	}
 
 	/** The tooltip for a figure topped up with $live views from Google's live report and $own from the site view counter. */

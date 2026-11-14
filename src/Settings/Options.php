@@ -63,6 +63,7 @@ final class Options {
 				'analytics_default' => 'denied',        // 'granted' | 'denied' (EEA default when on).
 				'ad_default'        => 'denied',
 				'eea_only'          => true,            // Restrict denied defaults to the EEA; grant elsewhere.
+				'until_granted'     => false,           // Load Google's tag only once analytics consent is granted ("basic" mode).
 				'url_passthrough'   => true,
 				'wait_for_update'   => 500,             // ms before the tag gives up waiting.
 			],
@@ -89,8 +90,10 @@ final class Options {
 			],
 			'counter'    => [
 				// The site view counter: this site's own sampled count of post views.
-				'enabled' => false,
-				'rate'    => 100, // Count 1 in N views (1 = every view).
+				'enabled'        => false,
+				'rate'           => 100,   // Count 1 in N views (1 = every view).
+				'adblock'        => false, // Counted views also check for ad blocking (Reports → Ad blocking).
+				'adblock_cookie' => '',    // …and whether the reader has this cookie (e.g. member=1), to compare.
 			],
 			'reader'     => [
 				// Reader features: what's trending, from the site view counter.

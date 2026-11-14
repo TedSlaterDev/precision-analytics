@@ -475,6 +475,12 @@
 .pa-grid--two { grid-template-columns: repeat(auto-fit, minmax(max(320px, calc(50% - 1rem - 1px)), 1fr)); } /* Never more than two across (1px for rounding). */
 .pa-grid > * { min-width: 0; }
 .pa-grid h3 { margin: 0.5rem 0; font-size: 0.95rem; }
+/* Ad blocking: headline figures in a row, per-day charts under small headings. */
+.pa-adblock .pa-grid h4 { margin: 0.5rem 0 0; font-size: 0.85rem; color: #50575e; }
+.pa-adblock .pa-big .description { font-size: 0.85rem; }
+.pa-adblock .pa-few { margin: 0.25rem 0 0.75rem; padding: 0.5rem 0.75rem; border-left: 4px solid #dba617; background: #fcf9e8; }
+.pa-adblock .pa-callout ul { margin: 0.25rem 0 0 1.25rem; }
+.pa-adblock .pa-callout li { margin: 0 0 0.35rem; }
 .pa-bar { display: block; height: 4px; margin-top: 0.3rem; background: #f0f0f1; border-radius: 2px; overflow: hidden; }
 .pa-bar > span { display: block; height: 100%; background: #5b8c3e; }
 .pa-shares { margin: 0 0 1rem; }
