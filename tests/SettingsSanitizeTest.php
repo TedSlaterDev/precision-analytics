@@ -107,6 +107,31 @@ final class SettingsSanitizeTest extends TestCase {
 		$this->assertSame( 50, $out['counter']['rate'], 'Saving the switch alone leaves the stored rate as it was.' );
 	}
 
+	public function testTheGatewayPathIsOneUnusedWordOrKeepsTheStoredOne(): void {
+		$errors = [];
+		Functions\when( 'esc_html' )->returnArg( 1 );
+		Functions\when( 'add_settings_error' )->alias(
+			static function ( $setting, $code, $message ) use ( &$errors ) {
+				$errors[] = $message;
+			}
+		);
+		Functions\when( 'get_page_by_path' )->alias( static fn( $slug ) => 'about' === $slug ? (object) [ 'ID' => 2 ] : null );
+		Functions\when( 'get_post_types' )->justReturn( [ (object) [ 'rewrite' => [ 'slug' => 'videos/archive' ], 'has_archive' => 'shows' ] ] );
+		Functions\when( 'get_taxonomies' )->justReturn( [ (object) [ 'rewrite' => [ 'slug' => 'topic' ] ] ] );
+		$stored = [ 'general' => [ 'tag_path' => '/old' ] ];
+		foreach ( [ '/metrics' => '/metrics', 'metrics' => '/metrics', ' /m3tr1cs/ ' => '/m3tr1cs', 'https://www.example.com/abcd' => '/abcd', '' => '' ] as $raw => $want ) {
+			$this->assertSame( $want, $this->page( $stored )->sanitize( [ 'general' => [ 'tag_path' => $raw ] ] )['general']['tag_path'], "input '{$raw}'" );
+		}
+		$this->assertSame( [], $errors, 'Blank turns it off without a complaint.' );
+		foreach ( [ '/a/b', 'wp-admin', '/tag', '2026', 'me trics', '/about', '/videos', '/shows', '/Topic' ] as $raw ) {
+			$this->assertSame( '/old', $this->page( $stored )->sanitize( [ 'general' => [ 'tag_path' => $raw ] ] )['general']['tag_path'], "input '{$raw}' keeps the stored path" );
+		}
+		$this->assertCount( 9, $errors );
+		$this->assertStringContainsString( 'such as /metrics', $errors[0] );
+		$this->assertSame( '', $this->page( [] )->sanitize( [ 'general' => [ 'tag_path' => '/feed' ] ] )['general']['tag_path'], 'Nothing stored yet: off.' );
+		$this->assertSame( '/old', $this->page( $stored )->sanitize( [ 'general' => [ 'debug_mode' => '0' ] ] )['general']['tag_path'], 'Saving another field leaves it as it was.' );
+	}
+
 	public function testBoxPlacementKeepsOnlySelectorCharactersAndKnownPositions(): void {
 		Functions\when( 'wp_strip_all_tags' )->alias( static fn( $s ) => strip_tags( (string) $s ) );
 		$out = $this->page( [] )->sanitize( [ 'reader' => [ 'author_target' => ' div.gb-container-4b3663bd.author-box ', 'author_where' => 'after', 'box_target' => '<script>x</script>#comments{color:red}', 'box_where' => 'sideways' ] ] );

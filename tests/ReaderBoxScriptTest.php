@@ -37,15 +37,19 @@ final class ReaderBoxScriptTest extends TestCase {
 		$this->assertSame( [ [ 1, 2 ], [ 3, 4 ], [ 12, 13 ] ], $short['boxes'], 'Too few for both: both keep their stories (refreshing the first alone would repeat the second\'s).' );
 	}
 
-	public function testAnOffsetBoxRefreshesFromItsPlaceWithAuthorsAndTheNextBoxTakesWhatItLeft(): void {
+	public function testAnOffsetBoxRefreshesFromItsPlaceWithAuthorsAndDatesAndTheNextBoxTakesWhatItLeft(): void {
 		$offset = $this->harness( 'offset' );
 		$this->assertStringContainsString( '&a=1', $offset['asked'], 'A box showing authors asks for them.' );
 		$this->assertSame( [ [ 8, 9 ], [ 5, 7 ] ], $offset['boxes'], 'On story 6\'s page: the first box from the third place (6 takes no place), the second from the top, without the first box\'s.' );
 		$this->assertSame( [ '3', '4' ], $offset['ranks'], 'Its stories keep their places.' );
 		$this->assertSame( [ 'by Writer 8', 'by Writer 9' ], $offset['authors'] );
+		$this->assertStringContainsString( '&d=1', $offset['asked'], 'A box showing dates asks for them.' );
+		$this->assertSame( [ 'November 8, 2026', '' ], $offset['dates'] );
+		$this->assertSame( [ '2026-11-08T12:00:00+00:00', null ], $offset['datetimes'], 'A story without a date: no datetime (the template has none).' );
 
 		$this->assertSame( [ [ 1, 2 ], [ 3, 4 ] ], $this->harness( 'offsetshort' )['boxes'], 'Too few stories past the offset: both boxes keep theirs.' );
 		$this->assertStringNotContainsString( '&a=1', $this->harness( 'enough' )['asked'], 'No box shows authors: none asked for.' );
+		$this->assertStringNotContainsString( '&d=1', $this->harness( 'enough' )['asked'], 'No box shows dates: none asked for.' );
 	}
 
 	public function testBoxesOfOneListRefillInTheOrderTheServerPickedThemNotThePagesOrder(): void {

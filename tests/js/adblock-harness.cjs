@@ -3,9 +3,10 @@
 // clock, and prints what each scenario sent, and when, as JSON, for
 // AdBlockTest.
 //
-//   node tests/js/adblock-harness.cjs <script: probe + cookie> <script: neither>
+//   node tests/js/adblock-harness.cjs <script: probe + cookie> <script: neither> [<script: probes, no bait>]
 //
-// The first script's probes are PROBE and PROBE2 below and its cookie "member=1".
+// The first script's probes are PROBE and PROBE2 below and its cookie "member=1";
+// the third's the same probes, with the bait check left out (no bait classes).
 'use strict';
 
 const vm = require('vm');
@@ -13,6 +14,7 @@ const fs = require('fs');
 
 const full = fs.readFileSync(process.argv[2], 'utf8');
 const bare = fs.readFileSync(process.argv[3], 'utf8');
+const noBait = process.argv[4] ? fs.readFileSync(process.argv[4], 'utf8') : null;
 
 const PROBE = 'https://ads.example.test/pagead/show_ads.js';
 const PROBE2 = 'https://ads2.example.test/sodar/sodar2.js';
@@ -38,6 +40,8 @@ async function page(o = {}) {
     probe: 'resolve',
     probe2: 'resolve',
     gtag: 'resolve', // null: the page has no Google tag.
+    gtagId: 'precision-analytics-gtag-js', // The tag's element id (null: none, found by its address alone).
+    gtagSrc: GTAG, // Where it loads from (a gateway path on the site, say).
     brave: null, // true / false: navigator.brave.isBrave() answers that.
     cookie: '',
     createThrows: false,
@@ -82,8 +86,11 @@ async function page(o = {}) {
       created.push(el);
       return el;
     },
+    getElementById(id) {
+      return opt.gtag !== null && opt.gtagId === id ? { src: opt.gtagSrc } : null;
+    },
     querySelector(sel) {
-      if (sel === 'script[src*="googletagmanager.com/"]') return opt.gtag === null ? null : { src: GTAG };
+      if (sel === 'script[src*="googletagmanager.com/"]') return opt.gtag === null || !opt.gtagSrc.includes('googletagmanager.com/') ? null : { src: opt.gtagSrc };
       return null;
     },
   });
@@ -102,7 +109,7 @@ async function page(o = {}) {
       fetches.push({ at: now, url, method: init && init.method, mode: init && init.mode, credentials: init && init.credentials });
       if (url === PROBE) return answer(opt.probe);
       if (url === PROBE2) return answer(opt.probe2);
-      if (url === GTAG) return answer(opt.gtag);
+      if (url === opt.gtagSrc) return answer(opt.gtag);
       sent.push({ at: now, via: 'fetch', url, body: JSON.parse(init.body) });
       return Promise.resolve();
     },
@@ -187,9 +194,26 @@ async function page(o = {}) {
   out.leftEarly = await page({ steps: [[500, 'hidden'], [5000]] });
   out.pagehide = await page({ steps: [[300, 'pagehide'], [5000, 'hidden']] });
   out.hiddenAfter = await page({ steps: [[3000, 'hidden'], [3000, 'pagehide']] });
+  // Leaving after the bait is read, while an allowed request is still on its way: counted, that request not blocked.
+  out.leftAfterBait = await page({ probe: 'pending', probe2: 'pending', steps: [[1500, 'hidden'], [5000]] });
+  out.pagehideAfterBait = await page({ probe: 'pending', steps: [[1500, 'pagehide'], [5000]] });
+  out.leftAfterBaitBlocker = await page({ hidden: true, probe: 'reject', probe2: 'reject', gtag: 'reject', steps: [[1100, 'hidden'], [5000]] });
+  out.gtagPending = await page({ gtag: 'pending' });
+  // Google's tag through a gateway path on the site: found by its id, and checked there.
+  const GATEWAY = 'https://site.test/metrics/gtag/js?id=G-TEST';
+  out.gateway = await page({ gtagSrc: GATEWAY });
+  out.gatewayRefused = await page({ gtagSrc: GATEWAY, gtag: 'reject' });
+  out.gatewayNoId = await page({ gtagSrc: GATEWAY, gtagId: null }); // Someone else's tag on a path: nothing to know it by.
+  out.gtmGatewayRefused = await page({ gtagSrc: 'https://site.test/metrics/gtm.js?id=GTM-TEST', gtagId: 'precision-analytics-gtm-js', gtag: 'reject' });
+  out.srcOnly = await page({ gtagId: null }); // A tag without the id (a page cached before it had one): found by its address.
+  out.gtagPendingLeft = await page({ gtag: 'pending', steps: [[1500, 'hidden'], [5000]] });
   out.throws = await page({ createThrows: true, probe: 'throw', probe2: 'throw' });
   out.sampledOut = await page({ random: 0.5 });
   out.prerender = await page({ prerendering: true, steps: [[3000], [0, 'prerenderingchange'], [3000]] });
   out.bare = await page({ src: bare, cookie: 'member=1' });
+  if (noBait) {
+    out.noBait = await page({ src: noBait, probe2: 'reject' });
+    out.noBaitLeft = await page({ src: noBait, probe: 'pending', probe2: 'reject', steps: [[300, 'hidden'], [5000]] });
+  }
   process.stdout.write(JSON.stringify(out));
 })().catch((e) => { process.stdout.write(JSON.stringify({ error: String(e && e.stack || e) })); });

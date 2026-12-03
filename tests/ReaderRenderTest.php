@@ -231,6 +231,12 @@ final class ReaderRenderTest extends TestCase {
 		$this->assertStringContainsString( 'data-pa-src="7d.0"', $html );
 		$this->assertStringContainsString( 'data-pa-id="15"', $html );
 		$this->assertStringContainsString( 'pa-trending--noimg', $html );
+		$this->assertStringNotContainsString( 'data-pa-date', $html );
+
+		Render::reset();
+		Functions\when( 'get_post_timestamp' )->justReturn( 1795000000 );
+		Functions\when( 'wp_date' )->alias( static fn( $format, $ts ) => gmdate( (string) $format, (int) $ts ) );
+		$this->assertStringContainsString( '<time class="pa-trending__date" data-pa-f="date" datetime="2026-11-18T11:06:40+00:00">November 18, 2026</time>', $reader->shortcodeTrending( [ 'window' => '7d', 'published' => '0', 'date' => 'yes' ] ), 'date="yes" reaches the box (and the builder\'s preview, which takes the same attributes).' );
 	}
 
 	public function testTheJsonServesOnlyListsPagesShowAndCountsWhenABoxShowsThem(): void {
@@ -510,6 +516,50 @@ final class ReaderRenderTest extends TestCase {
 		Render::reset();
 		$this->assertStringNotContainsString( 'pa-trending__author', Render::box( [ 'window' => '7d', 'published' => '7' ] ), 'No authors unless asked.' );
 		$this->assertStringNotContainsString( 'data-pa-offset', Render::box( [ 'window' => '7d', 'published' => '7' ] ) );
+	}
+
+	public function testDatesShowUnderTheHeadlinesAfterTheAuthorAndInTheJsonWhenAsked(): void {
+		$day = static fn( int $id ): int => 1795000000 + $id * 86400; // 2026-11-18 11:06 UTC for story 0, a day later each.
+		Functions\when( 'get_post_timestamp' )->alias( static fn( $p ) => 16 === ( is_object( $p ) ? $p->ID : (int) $p ) ? false : $day( is_object( $p ) ? $p->ID : (int) $p ) );
+		Functions\when( 'wp_date' )->alias( static fn( $format, $ts ) => gmdate( (string) $format, (int) $ts ) );
+		$this->stored['date_format'] = 'F j, Y';
+		$this->keepList( 7 * 86400, 7, [ 19 => 5000, 20 => 4000, 16 => 3000 ] );
+
+		$html = Render::box( [ 'window' => '7d', 'published' => '7', 'count' => '3', 'author' => 'yes', 'date' => 'yes', 'images' => 'no' ] );
+		$this->assertStringContainsString( ' data-pa-author data-pa-date', $html, 'The page script asks the JSON for them.' );
+		$this->assertStringContainsString( '<span class="pa-trending__author" data-pa-f="author">by Alex Morgan</span><time class="pa-trending__date" data-pa-f="date" datetime="' . gmdate( 'c', $day( 19 ) ) . '">' . gmdate( 'F j, Y', $day( 19 ) ) . '</time></span></a></li>', $html, 'On its own line, after the byline.' );
+		$this->assertStringContainsString( '<time class="pa-trending__date" data-pa-f="date"></time>', $html, 'A story without a date: an empty place, hidden by the stylesheet.' );
+		$this->assertStringContainsString( '<span class="pa-trending__author" data-pa-f="author"></span><time class="pa-trending__date" data-pa-f="date"></time></span></a></li></template>', $html, 'The template keeps a place for both.' );
+
+		Render::reset();
+		$html = Render::box( [ 'window' => '7d', 'published' => '7', 'date' => 'yes' ] );
+		$this->assertStringContainsString( '</span></span><time class="pa-trending__date" data-pa-f="date" datetime="' . gmdate( 'c', $day( 20 ) ) . '">', $html, 'Without authors: straight after the headline.' );
+		$this->assertStringNotContainsString( 'pa-trending__author', $html );
+
+		Render::reset();
+		$this->assertStringNotContainsString( 'pa-trending__date', Render::box( [ 'window' => '7d', 'published' => '7', 'layout' => 'plain', 'date' => 'yes' ] ), 'A plain line has no date.' );
+		Render::reset();
+		$none = Render::box( [ 'window' => '7d', 'published' => '7', 'author' => 'yes' ] );
+		$this->assertStringNotContainsString( 'pa-trending__date', $none, 'No dates unless asked…' );
+		$this->assertStringNotContainsString( 'data-pa-date', $none );
+		$this->assertSame( [ false, true, false ], [ Render::boxArgs( [] )['date'], Render::boxArgs( [ 'date' => 'yes' ] )['date'], Render::boxArgs( [ 'date' => 'yes', 'layout' => 'plain' ] )['date'] ] );
+
+		$endpoint = new NowEndpoint( new Options(), new Trending( new Options() ), $this->reading() );
+		$request  = new WP_REST_Request();
+		$request->set_param( 'w', '7d.7' );
+		Trending::noteSource( '7d.7', null, false, 5 );
+		$list = ( (array) $endpoint->handle( $request )->data['lists'] )['7d.7'] ?? [];
+		$this->assertNotEmpty( $list );
+		$this->assertArrayNotHasKey( 'date', $list[0], 'No dates unless asked.' );
+		$request->set_param( 'd', '1' );
+		$data = $endpoint->handle( $request )->data;
+		$this->assertSame( [ gmdate( 'F j, Y', $day( 19 ) ), gmdate( 'c', $day( 19 ) ) ], [ ( (array) $data['lists'] )['7d.7'][0]['date'], ( (array) $data['lists'] )['7d.7'][0]['date_iso'] ] );
+		$this->assertSame( '', ( (array) $data['lists'] )['7d.7'][2]['date'], 'No date: an empty one, so the page script empties the place.' );
+		$this->assertArrayHasKey( 'date', $data['items'][0], 'The trending list\'s too.' );
+
+		Render::reset();
+		Functions\when( 'apply_filters' )->alias( static fn( $hook, $value ) => 'precision_analytics/trending_date_format' === $hook ? 'Y-m-d' : $value );
+		$this->assertStringContainsString( '>' . gmdate( 'Y-m-d', $day( 19 ) ) . '</time>', Render::box( [ 'window' => '7d', 'published' => '7', 'date' => 'yes' ] ), 'The format is filterable.' );
 	}
 
 	public function testABoxReachingDeepIntoItsListHasTheJsonSendThatFar(): void {

@@ -714,7 +714,7 @@ final class ReportsUiTest extends TestCase {
 		$this->assertStringContainsString( '<strong>20</strong>', $html, 'Only their own published posts add up.' );
 		$this->assertStringContainsString( 'Post 5', $html );
 		$this->assertStringNotContainsString( 'Post 6', $html );
-		$this->assertStringNotContainsString( 'Old', $html );
+		$this->assertDoesNotMatchRegularExpression( '/\bOld\b/', $html, 'Not the unowned title (the "Older posts" heading shows early in a month).' );
 		$this->assertStringNotContainsString( 'All reports', $html, 'Authors have no Reports link.' );
 
 		$this->transients = [];
@@ -991,16 +991,26 @@ final class ReportsUiTest extends TestCase {
 		$this->counterAuthors = [ 5 => 7, 9 => 7, 11 => 7 ];
 		$this->counterRows    = [
 			[ 5, $through - 7200, 900 ],       // Since publication, before Google's figures end.
-			[ 9, $through - 2 * 86400, 1200 ], // In the week.
+			[ 9, $through - 2 * 86400, 1600 ], // In the week: Google's 300 is under a fifth of it.
 			[ 11, $through - 86400, 450 ],     // Google's report left it out.
 			[ 9, $through - 30 * 86400, 5000 ], // Before the week: not this period's.
 		];
 		$html = $this->ended( fn() => $this->views()->handleMyPosts() )->data['html'];
-		$this->assertStringContainsString( '<strong>2,550</strong> views of your published posts in the last 7 days', $html, 'This site\'s counts where Google\'s came up short: 900 + 1,200, and 450 for the post it left out.' );
+		$this->assertStringContainsString( '<strong>2,950</strong> views of your published posts in the last 7 days', $html, 'This site\'s counts where Google\'s came up short: 900 + 1,600, and 450 for the post it left out.' );
 		$this->assertMatchesRegularExpression( '#Post 5</a><span class="pa-views pa-floor" title="[^"]*\(other\)[^"]*from [^"]+ to [^"]+">900</span>#', $html, 'Since publication, to where Google\'s figures end — saying so on the row, with when the count starts.' );
-		$this->assertMatchesRegularExpression( '#Post 9</a><span class="pa-views pa-floor" title="[^"]+">1,200</span>#', $html, 'The week only.' );
+		$this->assertMatchesRegularExpression( '#Post 9</a><span class="pa-views pa-floor" title="[^"]+">1,600</span>#', $html, 'The week only.' );
 		$this->assertMatchesRegularExpression( '#Post 11</a><span class="pa-views pa-floor" title="[^"]+">450</span>#', $html, 'Listed again.' );
 		$this->assertStringContainsString( 'For 3 posts, Google&#039;s figures came up short, so this site&#039;s own count is used (it samples 1 in 100 views)', $html );
+
+		// The counter at four times Google's figure is its usual lead on a busy site (visitors who block
+		// GA4), not an "(other)" loss: Google's 300 stands. Only a gap past five times replaces it.
+		$this->transients  = [];
+		$this->counterRows = [ [ 5, $through - 7200, 900 ], [ 9, $through - 2 * 86400, 1200 ], [ 11, $through - 86400, 450 ] ];
+		$html              = $this->ended( fn() => $this->views()->handleMyPosts() )->data['html'];
+		$this->assertMatchesRegularExpression( '#Post 9</a><span class="pa-views">300</span>#', $html, 'Google\'s figure, not the counter\'s 1,200.' );
+		$this->assertStringContainsString( '<strong>1,650</strong>', $html, '900 and 450 still stand in (Google had 20 and no row); 300 is Google\'s.' );
+		$this->assertStringContainsString( 'For 2 posts, Google&#039;s figures came up short', $html );
+		$this->counterRows = [ [ 5, $through - 7200, 900 ], [ 9, $through - 2 * 86400, 1600 ], [ 11, $through - 86400, 450 ] ];
 
 		$_POST['ids'] = '5';
 		$column       = $this->ended( fn() => $this->views()->handlePostViews() )->data;

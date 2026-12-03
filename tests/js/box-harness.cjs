@@ -11,8 +11,9 @@
 // plain:  a plain "Trending:" line with link tracking, refreshed to the top
 //         story; prints its link's class, href and headline.
 // offset: on story 6's page, a box of two that skips the top two places and
-//         shows authors, then a box of two of the same list; prints the
-//         first box's ranks and authors too.
+//         shows authors and dates, then a box of two of the same list; prints
+//         the first box's ranks, authors, dates and datetimes too (story 9
+//         has no date).
 // offsetshort: the same boxes, with too short a list for the first.
 // seq:    two boxes of one list where the server's second (data-pa-seq="1")
 //         sits first on the page — refilled in the server's order.
@@ -38,7 +39,7 @@ const node = (attrs = {}) => ({
 const item = (id) => {
   const li = node({ 'data-pa-id': id });
   li.fields = {};
-  for (const f of ['link', 'title', 'rank', 'views', 'author']) li.fields[f] = node();
+  for (const f of ['link', 'title', 'rank', 'views', 'author', 'date']) li.fields[f] = node();
   li.querySelector = (sel) => li.fields[(sel.match(/data-pa-f=(\w+)/) || [])[1]] || null;
   li.cloneNode = () => item(0);
   return li;
@@ -79,10 +80,10 @@ const plainBox = () => {
 
 const offset = mode === 'offset' || mode === 'offsetshort';
 const boxes = mode === 'plain' ? [plainBox()]
-  : offset ? [box('7d.0', [1, 2], { 'data-pa-offset': 2, 'data-pa-author': '', 'data-pa-current': 6 }), box('7d.0', [3, 4], { 'data-pa-current': 6 })]
+  : offset ? [box('7d.0', [1, 2], { 'data-pa-offset': 2, 'data-pa-author': '', 'data-pa-date': '', 'data-pa-current': 6 }), box('7d.0', [3, 4], { 'data-pa-current': 6 })]
   : mode === 'seq' ? [box('7d.0', [3, 4], { 'data-pa-seq': 1 }), box('7d.0', [1, 2])]
   : [box('7d.0', [1, 2]), box('7d.0', [3, 4]), box('', [10, 11])];
-const story = (id) => ({ id, title: 'Story ' + id, url: 'https://example.test/' + id + '/', views: '', views_short: '', thumb: null, image: null, author: 'by Writer ' + id });
+const story = (id) => ({ id, title: 'Story ' + id, url: 'https://example.test/' + id + '/', views: '', views_short: '', thumb: null, image: null, author: 'by Writer ' + id, ...(id === 9 ? { date: '' } : { date: 'November ' + id + ', 2026', date_iso: '2026-11-0' + id + 'T12:00:00+00:00' }) });
 const reply = mode === 'nothing' ? { now: 1000, at: 0, items: [], trending: [], reading: {}, reading_at: 0, lists: {} } : {
   now: 1000, at: 1000, trending: [], reading: {}, reading_at: 0,
   items: [12, 13].map(story),
@@ -107,5 +108,5 @@ setTimeout(() => {
     return;
   }
   const first = boxes[0].list.children;
-  process.stdout.write(JSON.stringify({ asked, boxes: boxes.map((b) => b.list.children.map((li) => +li.getAttribute('data-pa-id'))), ranks: first.map((li) => String(li.fields.rank.textContent)), authors: first.map((li) => li.fields.author.textContent) }));
+  process.stdout.write(JSON.stringify({ asked, boxes: boxes.map((b) => b.list.children.map((li) => +li.getAttribute('data-pa-id'))), ranks: first.map((li) => String(li.fields.rank.textContent)), authors: first.map((li) => li.fields.author.textContent), dates: first.map((li) => li.fields.date.textContent), datetimes: first.map((li) => li.fields.date.getAttribute('datetime')) }));
 }, 20);

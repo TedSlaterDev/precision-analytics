@@ -124,12 +124,13 @@ final class NowEndpoint {
 			);
 		}
 		// View counts only when a page shows them (?c=1 from its script); a site that shows none doesn't publish them.
-		// Authors (?a=1) are the bylines on the stories anyway; they come only when asked, to keep the copy small.
+		// Authors (?a=1) and dates (?d=1) are on the stories anyway; they come only when asked, to keep the copy small.
 		return self::respond(
 			$this->payload(
 				self::sources( (string) $request->get_param( 'w' ) ),
 				'1' === (string) $request->get_param( 'c' ) && Trending::countsShown(),
-				'1' === (string) $request->get_param( 'a' )
+				'1' === (string) $request->get_param( 'a' ),
+				'1' === (string) $request->get_param( 'd' )
 			)
 		);
 	}
@@ -163,22 +164,22 @@ final class NowEndpoint {
 	 * page's boxes show, each as far down as pages' boxes reach
 	 * (Trending::sourceDepth()). View counts come along when a box shows them
 	 * ($counts, ?c=1) or the "show view counts" setting is on; authors with
-	 * $authors (?a=1).
+	 * $authors (?a=1); publication dates with $dates (?d=1).
 	 *
 	 * @param string[] $sources sources() keys.
 	 * @return array{now:int,at:int,items:array<int,array<string,mixed>>,trending:int[],reading:object,reading_at:int,lists:object}
 	 */
-	public function payload( array $sources = [], bool $counts = false, bool $authors = false ): array {
+	public function payload( array $sources = [], bool $counts = false, bool $authors = false, bool $dates = false ): array {
 		$snapshot = Trending::snapshot();
 		$counts   = $counts || $this->options->bool( 'reader.box_counts' );
 		$lists    = [];
 		foreach ( $sources as $key ) {
-			$lists[ $key ] = self::items( Render::views( $key, false ), $counts, $authors, max( Trending::RANKED, Trending::sourceDepth( $key ) ) );
+			$lists[ $key ] = self::items( Render::views( $key, false ), $counts, $authors, max( Trending::RANKED, Trending::sourceDepth( $key ) ), $dates );
 		}
 		return [
 			'now'        => time(),
 			'at'         => $snapshot['at'],
-			'items'      => self::items( Render::views( 'trending.0', false ), $counts, $authors ),
+			'items'      => self::items( Render::views( 'trending.0', false ), $counts, $authors, Trending::RANKED, $dates ),
 			'trending'   => $snapshot['trending'],
 			'reading'    => (object) $this->reading->labels( $snapshot['trending'] ),
 			'reading_at' => Reading::at(),
@@ -192,20 +193,23 @@ final class NowEndpoint {
 	 * @param array<int,int> $views post ID => views.
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function items( array $views, bool $counts, bool $authors = false, int $limit = Trending::RANKED ): array {
+	private static function items( array $views, bool $counts, bool $authors = false, int $limit = Trending::RANKED, bool $dates = false ): array {
 		Render::prime( array_slice( array_keys( $views ), 0, $limit ), true, $authors );
 		$items = [];
 		foreach ( $views as $id => $count ) {
 			if ( count( $items ) >= $limit ) {
 				break; // $limit stories it can show, even if one has gone since the list was made.
 			}
-			$item = Render::item( (int) $id, $counts ? (int) $count : null, $authors );
+			$item = Render::item( (int) $id, $counts ? (int) $count : null, $authors, $dates );
 			if ( null !== $item ) {
 				if ( null === $item['views'] ) {
 					unset( $item['views'], $item['views_short'] );
 				}
 				if ( null === $item['author'] ) {
 					unset( $item['author'] );
+				}
+				if ( null === $item['date'] ) {
+					unset( $item['date'], $item['date_iso'] );
 				}
 				$items[] = $item;
 			}

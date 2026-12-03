@@ -4,7 +4,7 @@ Tags: google analytics, ga4, analytics, custom dimensions, consent mode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.10.4
+Stable tag: 0.11.7
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,8 +79,8 @@ data never passes through anyone else's servers.
   (for example, affiliate links in sponsored posts), chosen by author, category
   or tag. Only links written into the post count — never share buttons,
   widgets or ads — plus sampled page views for click-through rate. The counts
-  live in your own database, with a per-post and per-destination report and
-  CSV export.
+  live in your own database, with a chart of clicks per day, a per-post and
+  per-destination report and CSV export.
 
 **Privacy & ownership**
 
@@ -224,8 +224,9 @@ standard Shields refuse only the second). Readers who allow ads on
 your site (an exception, or a blocker paused here) count as not blocking;
 Firefox's strict tracking protection, private windows and DNS-level blockers
 count as blocking, from the refused request. The counter's request waits up to
-2.5 seconds for the checks; a reader who leaves sooner is still counted, just
-without them. Nothing about the reader is stored: only, per day and device
+2.5 seconds for the checks; a reader who leaves before the bait is read is
+still counted, just without them, and the report says what share of sampled
+views was checked. Nothing about the reader is stored: only, per day and device
 (desktop, phone, tablet), how many sampled views showed each combination of
 signals, kept for 400 days. Each share comes with its likely range, which
 narrows as more views are checked: on a small site, count every view (1 in 1)
@@ -233,10 +234,60 @@ and read the 30- or 90-day range. To compare members with everyone else, name a
 cookie they have (one scripts can read) under "Compare readers with this
 cookie"; a cookie another script sets during the view counts if it is there
 when the view is sent. The report also shows which check caught readers (both,
-the bait alone, the request alone) and Brave apart from other browsers.
-Developers can change the ad requests checked with the
+the bait alone, the request alone) and Brave apart from other browsers, for
+the last 7, 30 or 90 days or any dates you pick, and downloads the days as
+CSV. To compare with an ad-recovery vendor's figure, use "hide the bait" for
+the same dates. Developers can change the ad requests checked with the
 `precision_analytics/adblock_probe_url` and
-`precision_analytics/adblock_probe2_url` filters.
+`precision_analytics/adblock_probe2_url` filters, and the bait's class names
+with `precision_analytics/adblock_bait_classes` (the report warns when the
+bait seems to have stopped working). A chart at the top shows the shares day
+by day; hover a day for its figures, or open "Every day's figures" for a table.
+
+= Does "block Google's tag" mean GA4 undercounts my page views? =
+
+Yes. For those views Google's tag never loads, so GA4 never counts them, and
+GA4 doesn't estimate them back. If 18% block it, GA4 sees about 82 of every 100
+post views: the real number is about GA4's figure × 1.22 (1 ÷ 0.82). Reports →
+Ad blocking works this through for your own figure. Treat it as the least GA4
+misses: a blocker that lets the tag load but stops what it sends also keeps
+views from GA4, without showing in this share. The share is measured on post
+pages, from the views the site view counter samples. For a direct comparison,
+see Settings → Reporting → Site view counter → Counter health: it sets the
+counter's count of yesterday's top posts against GA4's. Reports → Ad blocking →
+"GA4 against the site's own count" does the same over the days you choose.
+
+= Can GA4 count readers who block Google's tag? =
+
+Many of them, with a Google tag gateway: Google's tag then loads, and sends
+what it counts, through a path on your own domain (such as /metrics) instead
+of googletagmanager.com, so blockers that stop Google's own address let it
+through. Set the gateway up first in Google's tag settings with your CDN
+(Cloudflare's is free), then enter the same path under Settings → General →
+Google tag gateway, press Test, and save. If the path ever stops answering
+with Google's tag, pages load it from googletagmanager.com instead, so GA4
+never stops counting. GA4's figures rise from the day it's on, and more on
+some posts than others, for every report and plugin reading the property:
+start it at the beginning of a reporting or payment period. Reports → Ad
+blocking's "block Google's tag" share falls as it works; stricter blockers
+still stop some of it. If anything reading the property should count only
+views with ads not blocked (pay per view, a share of ad revenue), leave the
+gateway off: most of the readers it adds block ads.
+
+= Does GA4 count views whose ads were blocked? =
+
+Yes, whenever the reader's blocker lets Google's tag load, and many do. Some
+privacy tools do the opposite: they stop the tag and leave the ads. Reports →
+Ad blocking → "What GA4 counts" sets the two against each other, from the
+checked views on pages with Google's tag: the share of the views GA4 can count
+that had ads blocked, the share of the views with ads not blocked that GA4
+can't count, and how many views GA4 can count for every 100 with ads not
+blocked. Look at it before basing pay or a share of ad revenue on GA4's
+pageviews. It comes from the checks, so it shows the most GA4 counts (GA4
+also misses views the checks can't see), and the checks don't record the
+post, so there is no split by post or author. Brave with Shields up answers
+Google's tag with a stand-in that loads but never sends the view, so the report
+counts Brave readers who block ads as blocking Google's tag.
 
 = What are the reader features? =
 
@@ -262,7 +313,8 @@ from: this site's own counts, minutes old.
   of the most read over the last hour to 30 days, or of all time, published
   within a time you choose, from the top or further down (`offset="1"` starts at
   the second story), as a list, cards or a strip, with or without images,
-  position numbers, authors ("by Jane Doe") and view counts (before the
+  position numbers, authors ("by Jane Doe"), publication dates (in your site's
+  date format) and view counts (before the
   headline, "159.3K VIEWS: …", or below it) — or plain: the
   top story as one line of text ("Trending: headline"), in your theme's own
   styles — optionally tagging each link with a utm_source that ends in the
@@ -390,6 +442,163 @@ once, and each network is capped however many browsers it claims to be. No IP
 addresses are stored.
 
 == Changelog ==
+
+= 0.11.7 =
+* Reports → Outgoing clicks: a chart of clicks per day for the chosen range,
+  above the lists. Hover a day for its clicks, views and click-through rate;
+  today, still under way, is dashed; every day's figures are in a table
+  beneath. It starts on the first day with figures when the range begins
+  earlier, and doesn't show for a single day.
+
+= 0.11.6 =
+* Fixed: Reports → Ad blocking counts Brave readers who block ads as blocking
+  Google's tag. With Shields up, Brave answers Google's tag with a stand-in
+  that loads but never runs: the check saw the tag load, but GA4 never got the
+  view. "Block Google's tag", "What GA4 counts", "GA4 against the site's own
+  count" and Counter health's expected figure now include them, for the days
+  already stored too; a line under the top figures says how many there are.
+* New: a column in the ad-blocking CSV with those Brave views per day.
+* Changed: the report's note on the Google tag gateway says to leave it off
+  where only views with ads not blocked should count.
+* No page scripts changed: no cache purge needed.
+
+= 0.11.5 =
+* New: "What GA4 counts" on Reports → Ad blocking. Of the checked views on
+  pages with Google's tag, it shows how many GA4 can count although their ads
+  were blocked, and how many had ads not blocked but Google's tag blocked, so
+  GA4 can't count them: three figures and a 2 × 2 table. For sites basing pay
+  or a share of ad revenue on GA4's pageviews.
+* New: four more columns in the ad-blocking CSV, the same split by day.
+* Changed: the Google tag gateway's note (Settings → General) and FAQ say to
+  leave it off where only views with ads not blocked should count.
+* Fixed: on a phone with a large text size, the big figures on Reports no
+  longer run off the side of the screen.
+* No page scripts changed: no cache purge needed.
+
+= 0.11.4 =
+* New: Google tag gateway (Settings → General). Enter the path your gateway
+  uses (one word, such as /metrics) and Google's tag, or the Tag Manager
+  container, loads through it instead of googletagmanager.com, so readers
+  whose blockers stop Google's address are counted again. A Test button asks
+  the path for Google's tag before you save. If the path fails, or answers
+  with something that isn't Google's tag (a page, when the gateway is off),
+  pages load the tag from googletagmanager.com instead. Paths WordPress
+  answers on (pages, archives, wp-admin) aren't accepted. Blank, as before,
+  changes nothing.
+* Changed: the ad-blocking check finds Google's tag by its element, wherever
+  it loads from, so "block Google's tag" keeps measuring through a gateway.
+* Purge the page cache after updating: pages carry new scripts.
+
+= 0.11.3 =
+* New: "GA4 against the site's own count" on Reports → Ad blocking. For the
+  days chosen, it takes Google's 200 most-viewed posts and sets GA4's views of
+  them against the site view counter's, post by post: in all, by Google's rank
+  (posts 1–20, 21–100, 101–200) and day by day. It also says how much of the
+  gap readers blocking Google's tag explain. Google's last two days aren't
+  compared (its figures can still be filling in), and only days the counter
+  still keeps (35) are. It loads after the page, so the report never waits on
+  Google.
+
+= 0.11.2 =
+* New: a chart at the top of Reports → Ad blocking — block ads, hide the bait,
+  only refuse ad requests and block Google's tag, day by day, a line each,
+  labelled at its end. Hover a day for its figures; "Every day's figures" opens
+  them as a table. A day with fewer than 30 views checked is a gap, and today
+  joins once it has 30.
+* Change: the note on "Block Google's tag" works your figure through: at 18%,
+  GA4 sees about 82 of every 100 post views, so the real number is about 1.22
+  times GA4's. New FAQ: "Does 'block Google's tag' mean GA4 undercounts my
+  page views?"
+* Includes everything in 0.11.0 and 0.11.1, which weren't released on their
+  own. After updating, purge the page cache.
+
+= 0.11.1 =
+* New: `date="yes"` for `[pa_trending]`, and a "Dates" option in Settings →
+  Shortcode builder — the day each story was published, under the headline
+  (after the author, when both show), in your site's date format (Settings →
+  General). Boxes on cached pages fill in the dates when they refresh.
+  Developers can change the format with the
+  `precision_analytics/trending_date_format` filter.
+* Includes everything in 0.11.0, which wasn't released on its own. After
+  updating, purge the page cache.
+
+= 0.11.0 =
+* Change: the Views column and the template tags swap in the site view
+  counter's count for a post only when Google has no figure for it or its
+  figure is under a fifth of the counter's. Before, the counter took over
+  whenever it led Google's by half again, which on a site where many readers
+  block Google's tag swapped whole groups of posts onto the counter's scale.
+* New: `pa_post_views_report( $post_ids, $from = null, $to = null )` — the
+  figures of `pa_post_views()` (or, with dates, `pa_post_views_between()`)
+  for any number of posts, with what a template needs to say how far they can
+  be trusted: `views`, `total`, `missing` (posts Google couldn't answer for
+  just now — not 0), `estimated` (posts whose figure is the site's own count),
+  `stale`, `as_of` and a plain `message`. For an author report:
+  `$r = pa_post_views_report( $ids, '2026-10-01', '2026-10-31' );` then show
+  `$r['message']` while `$r['missing']` isn't empty, and `$r['total']`
+  otherwise.
+* New: Reports → Ad blocking counts sampled views that weren't checked — the
+  reader left before the bait was read, or the page was cached before the
+  checks changed — and says what share was checked. Those views are left out
+  of the shares, as before; now you can see how many there were.
+* New: Reports → Ad blocking takes any From and To dates (up to 400 days),
+  downloads the days as CSV, and splits "Block ads" into "hide the bait" (an
+  ad-blocking extension) and "only refuse ad requests" (private windows,
+  strict tracking protection, DNS blockers, Brave). To compare with an
+  ad-recovery vendor's figure, use "hide the bait" for the same dates.
+* New: a warning on Reports → Ad blocking when the bait seems to have stopped
+  working (far fewer readers whose browser refuses ad requests also hide it
+  than a month before), and the `precision_analytics/adblock_bait_classes`
+  filter to change its class names (an empty list turns the bait off).
+* New: Settings → Reporting → Site view counter → Counter health: views
+  counted in the last hour, this hour and yesterday; whether WordPress's
+  five-minute job runs on time; how old the trending list is; and, for
+  Google's 20 most-viewed posts yesterday, the counter's count as a share of
+  Google's, with a warning under 85% (a rate limit, a security plugin or a
+  page cache serving pages without the counter). `wp precision-analytics
+  status` prints the same.
+* New: after an update that changes the scripts printed into pages,
+  administrators see a notice to purge the page cache, with the share of
+  counted views still coming from older cached pages. It clears itself once a
+  full hour comes from new pages only, or can be dismissed.
+* After updating, purge the page cache. Until then, cached pages' ad-block
+  checks count as not checked, so the shares rest on fewer views for up to a
+  day.
+
+= 0.10.6 =
+* Fix: ad-block measurement dropped readers who left between 1.2 and 2.5
+  seconds in, after the bait was read but before the checks finished. Those
+  are mostly readers who don't block (a blocker refuses requests at once; an
+  allowed request waits for the network), so the shares read slightly high.
+  They now count with what was known when they left. Expect the shares to
+  step down a little from this version on.
+* Fix: "Block Google's tag" read high on slow connections: a page whose
+  request for Google's tag hadn't answered by the time the view was sent
+  wasn't counted as checked. It now counts as checked and not blocked, like
+  the ad requests.
+* Fix: with "Load Google's tag only after consent" on, the ad-block checks no
+  longer request Google's ad servers before the visitor accepts. Only the bait
+  element measures blocking then, and Reports → Ad blocking says so.
+* Fix: `pa_post_views_between()` for a period running today could add
+  yesterday's last hours early in the day, while Google was still catching up.
+* Fix: when Google couldn't answer and had no copy to fall back on,
+  `pa_post_views()` could return the site view counter's last 35 days as an
+  older post's lifetime views. Such a post is now left out (treat it as not
+  known yet); the Views column still shows the counter's figure, dimmed. A
+  finished period's copy is now kept a day longer, so a failed refresh still
+  has it.
+* Fix: copying WP Popular Posts' counts again more than 35 days after it
+  stopped counting dropped the views counted since. Copying again now keeps
+  them, and a first copy made too late is refused with a message instead.
+* After updating, purge the page cache: cached pages keep the old check
+  script until then.
+
+= 0.10.5 =
+* New look: Precision Analytics' own brand — the orchard tree and the
+  rounded wordmark head the Reports and Settings screens (each still named
+  in its heading), the tree is the admin menu icon and the Popular Posts
+  block's icon, and buttons, tabs and highlights use the brand's forest
+  green. What readers see keeps your site's own colours.
 
 = 0.10.4 =
 * New: Reports → Ad blocking shows which check caught readers (both checks,

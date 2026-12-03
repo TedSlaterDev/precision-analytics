@@ -183,4 +183,125 @@ final class ClicksReportAndScriptTest extends TestCase {
 		$this->assertSame( [ 500, 300 ], [ $by[2]['clicks'], $by[2]['views'] ], 'Past the top 500 by views: its views looked up.' );
 		unset( $GLOBALS['wpdb'] );
 	}
+
+	public function testTheDailyFiguresJoinClicksAndViewsByDay(): void {
+		$GLOBALS['wpdb'] = new class() {
+			public string $prefix = 'wp_';
+			public function prepare( string $sql, ...$args ): string {
+				return $sql;
+			}
+			/** @return array<int,array<string,string>> */
+			public function get_results( string $sql ): array {
+				return str_contains( $sql, 'LEFT JOIN' )
+					? [ [ 'day' => '2026-11-30', 'clicks' => '2000', 'ctr_clicks' => '1900' ], [ 'day' => '2026-11-28', 'clicks' => '7', 'ctr_clicks' => '0' ] ]
+					: [ [ 'day' => '2026-11-30', 'views' => '25000', 'samples' => '2500' ], [ 'day' => '2026-11-29', 'views' => '300', 'samples' => '30' ] ];
+			}
+		};
+		$this->assertSame(
+			[
+				'2026-11-28' => [ 'clicks' => 7, 'ctr_clicks' => 0, 'views' => 0, 'samples' => 0 ],
+				'2026-11-29' => [ 'views' => 300, 'samples' => 30, 'clicks' => 0, 'ctr_clicks' => 0 ],
+				'2026-11-30' => [ 'views' => 25000, 'samples' => 2500, 'clicks' => 2000, 'ctr_clicks' => 1900 ],
+			],
+			\OrchardGrove\PrecisionAnalytics\Clicks\Store::daily( '2026-11-28', '2026-11-30' ),
+			'Oldest first; a day with only clicks or only views keeps zeros for the rest.'
+		);
+		unset( $GLOBALS['wpdb'] );
+	}
+
+	public function testTheChartAxisStepsAreRoundWholeNumbers(): void {
+		$this->assertSame( [ 2500, 500 ], ReportPage::countScale( 2061 ) );
+		$this->assertSame( [ 1250, 250 ], ReportPage::countScale( 1024 ) );
+		$this->assertSame( [ 1000, 200 ], ReportPage::countScale( 999 ) );
+		$this->assertSame( [ 2000, 500 ], ReportPage::countScale( 2000 ), 'A top at the highest day is fine.' );
+		$this->assertSame( [ 12500, 2500 ], ReportPage::countScale( 12000 ) );
+		$this->assertSame( [ 15, 5 ], ReportPage::countScale( 12 ), 'No 2.5 step for a small count.' );
+		$this->assertSame( [ 8, 2 ], ReportPage::countScale( 7 ) );
+		$this->assertSame( [ 3, 1 ], ReportPage::countScale( 3 ) );
+		$this->assertSame( [ 1, 1 ], ReportPage::countScale( 1 ) );
+		$this->assertSame( [ 1, 1 ], ReportPage::countScale( 0 ) );
+	}
+
+	public function testEveryDayOfTheRangeIsThereWithOrWithoutFigures(): void {
+		$blank = [ 'clicks' => 0, 'ctr_clicks' => 0, 'views' => 0, 'samples' => 0 ];
+		$one   = [ 'clicks' => 5, 'ctr_clicks' => 5, 'views' => 50, 'samples' => 5 ];
+		$this->assertSame(
+			[ '2026-11-29' => $one, '2026-11-30' => $blank, '2026-12-01' => $blank, '2026-12-02' => $one ],
+			ReportPage::days( [ '2026-11-29' => $one, '2026-12-02' => $one ], '2026-11-29', '2026-12-02' )
+		);
+		$this->assertCount( 90, ReportPage::days( [], '2026-09-04', '2026-12-02' ) );
+	}
+
+	/** Five days, the last of them today: 1,000; none; 2,000; 1,500 (no views); 500 so far. */
+	private function chartDays(): array {
+		return ReportPage::days(
+			[
+				'2026-11-28' => [ 'clicks' => 1000, 'ctr_clicks' => 900, 'views' => 20000, 'samples' => 2000 ],
+				'2026-11-30' => [ 'clicks' => 2000, 'ctr_clicks' => 2000, 'views' => 25000, 'samples' => 25000 ],
+				'2026-12-01' => [ 'clicks' => 1500, 'ctr_clicks' => 1500, 'views' => 0, 'samples' => 0 ],
+				'2026-12-02' => [ 'clicks' => 500, 'ctr_clicks' => 500, 'views' => 5000, 'samples' => 500 ],
+			],
+			'2026-11-28',
+			'2026-12-02'
+		);
+	}
+
+	private function stubChart(): void {
+		\Brain\Monkey\Functions\stubEscapeFunctions();
+		\Brain\Monkey\Functions\stubTranslationFunctions();
+		\Brain\Monkey\Functions\when( 'number_format_i18n' )->alias( static fn( $n, $d = 0 ) => number_format( (float) $n, $d ) );
+		\Brain\Monkey\Functions\when( 'wp_date' )->alias( static fn( $format, $ts = null ) => gmdate( (string) $format, null === $ts ? time() : (int) $ts ) );
+		\Brain\Monkey\Functions\when( 'get_option' )->alias( static fn( $name, $fallback = false ) => 'date_format' === $name ? 'F j, Y' : $fallback );
+	}
+
+	public function testTheChartDrawsDailyClicksWithTodayDashed(): void {
+		$this->stubChart();
+		$html = ReportPage::dailyChart( $this->chartDays(), '2026-12-02', '2026-11-28' );
+
+		// Up to 2,000: a 0–2,000 axis in steps of 500 (2,000 at 0, 0 at 200); five days 250 apart.
+		$this->assertSame( 5, substr_count( $html, 'class="pa-trend__grid' ) );
+		$this->assertStringContainsString( '<span style="top:-8px">2,000</span>', $html );
+		$this->assertStringContainsString( '<span style="top:192px">0</span>', $html );
+		$this->assertStringContainsString( '<path class="pa-trend__line pa-trend__s1" d="M0 100L250 200L500 0L750 50" vector-effect="non-scaling-stroke"/>', $html, 'A day with no clicks is 0, not a gap.' );
+		$this->assertStringContainsString( '<path class="pa-trend__line pa-trend__sofar pa-trend__s1" d="M750 50L1000 150"', $html, 'Today, still under way, is dashed.' );
+		$this->assertStringContainsString( '<path class="pa-trend__dot pa-trend__s1" d="M1000 150h0"', $html );
+		$this->assertStringNotContainsString( 'pa-trend__legend', $html, 'One line: the title names it.' );
+		$this->assertStringContainsString( '<figcaption class="pa-trend__title">Clicks per day<span class="screen-reader-text"> (November 28, 2026 – December 2, 2026).', $html );
+
+		// A hover column a day, with its clicks, views and click-through rate.
+		$this->assertSame( 5, substr_count( $html, '<g class="pa-trend__day">' ) );
+		$this->assertStringContainsString( '<rect x="0" y="0" width="125" height="200"/>', $html );
+		$this->assertStringContainsString( '<rect x="375" y="0" width="250" height="200"/><path class="pa-trend__cross" d="M500 0V200"', $html );
+		$this->assertStringContainsString( "<title>November 28, 2026\n1,000 clicks\n≈20,000 views\n4.50% click-through rate</title>", $html, 'CTR from the 900 clicks made while views were counted.' );
+		$this->assertStringContainsString( "<title>November 29, 2026\n0 clicks</title>", $html );
+		$this->assertStringContainsString( "<title>November 30, 2026\n2,000 clicks\n25,000 views\n8.00% click-through rate</title>", $html, 'Every view counted: no ≈.' );
+		$this->assertStringContainsString( "<title>December 1, 2026\n1,500 clicks</title>", $html, 'No views counted: no views or rate.' );
+		$this->assertStringContainsString( "<title>December 2, 2026 (so far)\n500 clicks\n≈5,000 views\n10.0% click-through rate</title>", $html );
+
+		$this->assertStringContainsString( '<span class="pa-trend__x0">Nov 28</span><span class="pa-trend__xm" style="left:50%">Nov 30</span><span class="pa-trend__x1">Dec 2</span>', $html );
+		$this->assertStringContainsString( '<p class="description">Hover a day for its figures. The dashed end is today, still under way. The chart starts on November 28, 2026, the first day with figures.</p>', $html );
+		$this->assertSame( 5, substr_count( $html, '<tr><th scope="row">' ) );
+		$this->assertStringContainsString( '<tr><th scope="row">December 1, 2026</th><td class="num">1,500</td><td class="num">—</td><td class="num">—</td></tr>', $html );
+		$this->assertStringContainsString( '<tr><th scope="row">December 2, 2026 (so far)</th><td class="num">500</td><td class="num">≈5,000</td><td class="num">10.0%</td></tr>', $html );
+	}
+
+	public function testAChartOfPastDaysIsOneSolidLine(): void {
+		$this->stubChart();
+		$html = ReportPage::dailyChart( $this->chartDays(), '2026-12-05' );
+		$this->assertStringContainsString( '<path class="pa-trend__line pa-trend__s1" d="M0 100L250 200L500 0L750 50L1000 150"', $html );
+		$this->assertStringNotContainsString( 'pa-trend__sofar', $html );
+		$this->assertStringNotContainsString( 'so far', $html );
+		$this->assertStringContainsString( '<p class="description">Hover a day for its figures.</p>', $html );
+	}
+
+	public function testTheChartNeedsTwoDaysAndAClick(): void {
+		$this->stubChart();
+		$days = $this->chartDays();
+		$this->assertSame( '', ReportPage::dailyChart( array_slice( $days, 0, 1 ), '2026-12-02' ), 'One day: the total says it all.' );
+		$this->assertSame( '', ReportPage::dailyChart( ReportPage::days( [], '2026-11-01', '2026-11-30' ), '2026-12-02' ), 'No clicks: no flat line.' );
+		$this->assertSame( '', ReportPage::dailyChart( [], '2026-12-02' ) );
+		$two = ReportPage::dailyChart( array_slice( $days, 3, 2 ), '2026-12-02' );
+		$this->assertStringContainsString( '<path class="pa-trend__line pa-trend__s1" d="M0 0" ', $two, 'Yesterday and today: only the dashed stretch shows.' );
+		$this->assertStringContainsString( 'd="M0 0L1000 133.3"', $two );
+	}
 }

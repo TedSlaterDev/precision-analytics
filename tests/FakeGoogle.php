@@ -121,6 +121,22 @@ trait FakeGoogle {
 			}
 			return $out;
 		}
+		if ( str_contains( $sql, 'GROUP BY hour' ) ) {
+			// Store::hoursOf(): [post IDs…, first hour, last hour] — the posts' views added up by hour.
+			$args  = array_map( 'intval', $args );
+			$last  = (int) array_pop( $args );
+			$first = (int) array_pop( $args );
+			$sum   = [];
+			foreach ( $this->counterRows as [ $id, $hour, $views ] ) {
+				if ( in_array( $id, $args, true ) && $hour >= $first && $hour <= $last ) {
+					$sum[ $hour ] = ( $sum[ $hour ] ?? 0 ) + $views;
+				}
+			}
+			foreach ( $sum as $hour => $views ) {
+				$out[] = [ 'hour' => (string) $hour, 'views' => (string) $views ];
+			}
+			return $out;
+		}
 		if ( str_contains( $sql, 'post_author' ) ) {
 			[ $from, $author ] = array_map( 'intval', $args );
 			foreach ( $this->counterRows as [ $id, $hour, $views ] ) {

@@ -75,6 +75,7 @@ final class ShortcodeBuilder {
 			'images'     => 'yes',
 			'numbers'    => 'yes',
 			'author'     => 'no',
+			'date'       => 'no',
 			'views'      => $this->options->bool( 'reader.box_counts' ) ? 'after' : 'no',
 			'short'      => 'no',
 			'size'       => '',
@@ -125,7 +126,7 @@ final class ShortcodeBuilder {
 				$d['layout']
 			)
 		);
-		$row( __( 'Show', 'precision-analytics' ), '', $check( 'pa-sc-images', __( 'Images', 'precision-analytics' ), true ) . '<br />' . $check( 'pa-sc-numbers', __( 'Position numbers (1, 2, 3…)', 'precision-analytics' ), true ) . '<br />' . $check( 'pa-sc-author', __( 'Authors ("by Jane Doe" under each headline)', 'precision-analytics' ), false ) );
+		$row( __( 'Show', 'precision-analytics' ), '', $check( 'pa-sc-images', __( 'Images', 'precision-analytics' ), true ) . '<br />' . $check( 'pa-sc-numbers', __( 'Position numbers (1, 2, 3…)', 'precision-analytics' ), true ) . '<br />' . $check( 'pa-sc-author', __( 'Authors ("by Jane Doe" under each headline)', 'precision-analytics' ), false ) . '<br />' . $check( 'pa-sc-date', __( 'Dates (the day each story was published, in the site\'s date format)', 'precision-analytics' ), false ) );
 		$row(
 			__( 'View counts', 'precision-analytics' ),
 			'pa-sc-views',
@@ -231,6 +232,9 @@ final class ShortcodeBuilder {
 		$result = isset( $_GET['pa_views_import'] ) ? sanitize_key( wp_unslash( $_GET['pa_views_import'] ) ) : '';
 		if ( 'failed' === $result ) {
 			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Couldn\'t copy WP Popular Posts\' counts: its table wasn\'t found, or the copy failed. Is the site view counter on?', 'precision-analytics' ) . '</p></div>';
+		} elseif ( 'late' === $result ) {
+			/* translators: %d: a number of days. */
+			echo '<div class="notice notice-warning inline"><p>' . esc_html( sprintf( __( 'Nothing was copied: WP Popular Posts stopped counting more than %d days ago, and the counter keeps its hours only that long, so copying now would lose views counted since. The counts readers see are unchanged.', 'precision-analytics' ), CounterStore::KEEP_DAYS ) ) . '</p></div>';
 		}
 		if ( is_array( $imported ) && isset( $imported['at'], $imported['posts'] ) ) {
 			echo '<p>' . esc_html(
@@ -254,7 +258,7 @@ final class ShortcodeBuilder {
 			echo '<input type="hidden" name="action" value="' . esc_attr( self::IMPORT_ACTION ) . '" />';
 			echo '<p><button type="submit" class="button">' . esc_html( is_array( $imported ) ? __( 'Copy WP Popular Posts\' counts again', 'precision-analytics' ) : __( 'Start from WP Popular Posts\' counts', 'precision-analytics' ) ) . '</button></p>';
 			/* translators: %d: a number of days. */
-			echo '<p class="description">' . esc_html( sprintf( __( 'Copies each post\'s WP Popular Posts all-time count as its starting point, so the numbers readers see carry on. For those posts, the views this counter added before WP Popular Posts\' last recorded view are dropped (it counted them too), and those after it stay — so this still works after WP Popular Posts is turned off, within %d days of that (the counter keeps its hours that long). Deleting WP Popular Posts on the Plugins screen removes its table, so copy first.', 'precision-analytics' ), CounterStore::KEEP_DAYS ) ) . '</p>';
+			echo '<p class="description">' . esc_html( sprintf( __( 'Copies each post\'s WP Popular Posts all-time count as its starting point, so the numbers readers see carry on. For those posts, the views this counter added before WP Popular Posts\' last recorded view are dropped (it counted them too), and those after it stay — so this still works after WP Popular Posts is turned off, within %d days of that (the counter keeps its hours that long). Copying again keeps the views counted since. Deleting WP Popular Posts on the Plugins screen removes its table, so copy first.', 'precision-analytics' ), CounterStore::KEEP_DAYS ) ) . '</p>';
 			echo '</form>';
 		} elseif ( ! is_array( $imported ) ) {
 			echo '<p class="description">' . esc_html__( 'Counts start from the views the counter has kept (up to 35 days) and grow from there.', 'precision-analytics' ) . '</p>';
@@ -318,7 +322,8 @@ final class ShortcodeBuilder {
 			CounterStore::maybeInstall(); // The totals table, if this is the first look since the update.
 			$posts = CounterStore::importWpp();
 		}
-		wp_safe_redirect( add_query_arg( [ 'page' => 'precision-analytics', 'tab' => 'shortcodes', 'pa_views_import' => null === $posts ? 'failed' : 'done' ], admin_url( 'admin.php' ) ) . '#pa-view-counts' );
+		$result = null === $posts ? 'failed' : ( CounterStore::TOO_LATE === $posts ? 'late' : 'done' );
+		wp_safe_redirect( add_query_arg( [ 'page' => 'precision-analytics', 'tab' => 'shortcodes', 'pa_views_import' => $result ], admin_url( 'admin.php' ) ) . '#pa-view-counts' );
 		exit;
 	}
 
@@ -330,12 +335,12 @@ final class ShortcodeBuilder {
 	 */
 	public static function script(): string {
 		return '(function(){var c=window.paShortcodeBuilder,f=function(id){return document.getElementById(id);};if(!c||!f("pa-sc-code"))return;'
-			. 'var el={window:f("pa-sc-window"),published:f("pa-sc-published"),count:f("pa-sc-count"),offset:f("pa-sc-offset"),layout:f("pa-sc-layout"),images:f("pa-sc-images"),numbers:f("pa-sc-numbers"),author:f("pa-sc-author"),views:f("pa-sc-views"),short:f("pa-sc-short"),size:f("pa-sc-size"),color:f("pa-sc-color"),title:f("pa-sc-title"),utm_source:f("pa-sc-utm")};'
-			// What the plain layout ignores (one story, no images, numbers, authors or counts, the theme's styles); its offset still counts.
-			. 'var unplain=["count","images","numbers","author","views","short","size","color"];'
+			. 'var el={window:f("pa-sc-window"),published:f("pa-sc-published"),count:f("pa-sc-count"),offset:f("pa-sc-offset"),layout:f("pa-sc-layout"),images:f("pa-sc-images"),numbers:f("pa-sc-numbers"),author:f("pa-sc-author"),date:f("pa-sc-date"),views:f("pa-sc-views"),short:f("pa-sc-short"),size:f("pa-sc-size"),color:f("pa-sc-color"),title:f("pa-sc-title"),utm_source:f("pa-sc-utm")};'
+			// What the plain layout ignores (one story, no images, numbers, authors, dates or counts, the theme's styles); its offset still counts.
+			. 'var unplain=["count","images","numbers","author","date","views","short","size","color"];'
 			. 'var out=f("pa-sc-code"),php=f("pa-sc-php"),prev=f("pa-sc-preview"),seq=0,timer=0;'
 			. 'function vals(){var r={window:el.window.value,published:el.published.value,count:String(Math.max(1,Math.min(' . Render::MAX_COUNT . ',parseInt(el.count.value,10)||5))),offset:String(Math.max(0,Math.min(' . Render::MAX_OFFSET . ',parseInt(el.offset.value,10)||0))),layout:el.layout.value,'
-			. 'images:el.images.checked?"yes":"no",numbers:el.numbers.checked?"yes":"no",author:el.author.checked?"yes":"no",views:el.views.value,short:el.views.value!=="no"&&el.short.checked?"yes":"no",size:el.size.value,color:el.color.value,'
+			. 'images:el.images.checked?"yes":"no",numbers:el.numbers.checked?"yes":"no",author:el.author.checked?"yes":"no",date:el.date.checked?"yes":"no",views:el.views.value,short:el.views.value!=="no"&&el.short.checked?"yes":"no",size:el.size.value,color:el.color.value,'
 			. 'title:el.title.value.replace(/["\\[\\]<>]/g,"").trim(),utm_source:el.utm_source.value.replace(/[^A-Za-z0-9_.-]/g,"").slice(0,60)};'
 			. 'if(r.layout==="plain"){unplain.forEach(function(k){r[k]=c.defaults[k];});}return r;}'
 			// The plain layout's heading defaults to "Trending:", the others' to "Trending Now".

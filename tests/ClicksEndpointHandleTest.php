@@ -5,6 +5,9 @@ namespace OrchardGrove\PrecisionAnalytics\Tests;
 
 use Brain\Monkey\Functions;
 use OrchardGrove\PrecisionAnalytics\Clicks\Endpoint;
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlock;
+use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
+use OrchardGrove\PrecisionAnalytics\Support\FrontScripts;
 use OrchardGrove\PrecisionAnalytics\Clicks\Links;
 use OrchardGrove\PrecisionAnalytics\Clicks\Scope;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
@@ -461,20 +464,54 @@ final class ClicksEndpointHandleTest extends TestCase {
 			return $this->send( $e, [ 'p' => 501, 'pv' => 1, 'r' => 100 ] + $extra, $ua );
 		};
 		$phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
-		$this->assertSame( 'counted-view', $send( [ 'ab' => 9 ], $phone ) );
-		$this->assertSame( 'counted-view', $send( [ 'ab' => 0 ] ) );
-		$this->assertSame( 'counted-view', $send( [ 'ab' => 4 | 8 | 64 ] ), 'The second ad request refused (Brave\'s Shields).' );
+		$av = AdBlock::VERSION;
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 9, 'av' => $av ], $phone ) );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 0, 'av' => $av ] ) );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 4 | 8 | 64, 'av' => $av ] ), 'The second ad request refused (Brave\'s Shields).' );
 		foreach ( [ 16, 128, -1, '9', 9.5, null, [ 1 ] ] as $bad ) {
-			$this->assertSame( 'counted-view', $send( [ 'ab' => $bad ] ), 'An invalid set still counts the view: ' . var_export( $bad, true ) );
+			$this->assertSame( 'counted-view', $send( [ 'ab' => $bad, 'av' => $av ] ), 'An invalid set still counts the view: ' . var_export( $bad, true ) );
 		}
-		$this->assertSame( 'counted-view', $send( [] ), 'Left early: no checks.' );
+		$this->assertSame( 'counted-view', $send( [ 'av' => $av ] ), 'Left early: no checks.' );
+		$this->assertSame( 'counted-view', $send( [] ), 'A page cached before the measurement was on.' );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 9 ] ), 'A page cached before this version of the checks.' );
+		$this->assertSame( 'counted-view', $send( [ 'ab' => 9, 'av' => $av + 1 ] ), 'Another version.' );
 
 		$tally = $this->db->inserts( 'pa_adblock' );
-		$this->assertCount( 3, $tally );
+		$this->assertCount( 14, $tally, 'Every counted view: the report says how many weren\'t checked.' );
 		$this->assertStringContainsString( "VALUES ('2026-10-16', 1, 9, 1) ON DUPLICATE KEY UPDATE samples = samples + 1", $tally[0] );
 		$this->assertStringContainsString( "VALUES ('2026-10-16', 0, 0, 1)", $tally[1] );
 		$this->assertStringContainsString( "VALUES ('2026-10-16', 0, 76, 1)", $tally[2] );
-		$this->assertCount( 11, $this->db->inserts( 'pa_pageviews' ) );
+		foreach ( array_slice( $tally, 3 ) as $i => $insert ) {
+			$this->assertStringContainsString( "VALUES ('2026-10-16', 0, 128, 1)", $insert, 'Not checked: #' . ( $i + 4 ) );
+		}
+		$this->assertCount( 14, $this->db->inserts( 'pa_pageviews' ) );
+	}
+
+	#[DataProvider( 'backends' )]
+	public function testWhileThePurgeNoticeShowsCountedViewsAreToldApartByTheScriptsTheirPageRuns( bool $persistent ): void {
+		$this->endpoint( $persistent );
+		$since    = time() - 600;
+		$settings = [ 'clicks' => [ 'enabled' => true, 'authors' => 'promotedpost', 'view_sample' => 10 ], 'counter' => [ 'enabled' => true, 'rate' => 100 ] ];
+		Functions\when( 'get_option' )->alias( static function ( $name, $default = false ) use ( &$since, $settings ) {
+			return FrontScripts::OPTION === $name ? [ 'v' => FrontScripts::VERSION, 'since' => $since ] : $settings;
+		} );
+		$options = new Options();
+		$e       = new Endpoint( $options, new Scope( $options ), new Links( $options ) );
+		$ip      = 10;
+		$send    = function ( array $extra ) use ( $e, &$ip ): string {
+			$_SERVER['REMOTE_ADDR'] = '198.51.' . ( $ip++ ) . '.1';
+			return $this->send( $e, [ 'p' => 501, 'pv' => 1, 'r' => 100 ] + $extra );
+		};
+		foreach ( [ [ 'sv' => FrontScripts::VERSION ], [ 'sv' => FrontScripts::VERSION ], [], [ 'sv' => FrontScripts::VERSION - 1 ], [ 'sv' => (string) FrontScripts::VERSION ] ] as $extra ) {
+			$this->assertSame( 'counted-view', $send( $extra ) );
+		}
+		$hour = CounterStore::hourOf( time() );
+		$this->assertSame( [ 'current' => 2, 'older' => 3 ], Endpoint::scriptsMix( $hour ), 'A page cached before the update sends no sv, or another.' );
+		$this->assertSame( [ 'current' => 0, 'older' => 0 ], Endpoint::scriptsMix( $hour - 3600 ) );
+
+		$since = 0; // Dismissed (or cleared): nothing more is counted.
+		$this->assertSame( 'counted-view', $send( [] ) );
+		$this->assertSame( [ 'current' => 2, 'older' => 3 ], Endpoint::scriptsMix( $hour ) );
 	}
 
 	#[DataProvider( 'backends' )]

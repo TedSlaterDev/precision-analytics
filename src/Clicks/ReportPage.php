@@ -3,6 +3,7 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Clicks;
 
+use OrchardGrove\PrecisionAnalytics\Counter\AdBlockReport;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Reporting\Explorer;
 use OrchardGrove\PrecisionAnalytics\Reporting\ReportsPage;
@@ -27,6 +28,10 @@ final class ReportPage implements ModuleInterface {
 	public const SLUG = 'precision-analytics-clicks';
 
 	public const PRESETS = [ 'today', 'yesterday', '7', '30', '90', 'custom' ];
+
+	/** The daily chart's drawing box; the page stretches it to the card. */
+	private const PLOT_W = 1000;
+	private const PLOT_H = 200;
 
 	/** Each view's sortable columns, and the order a first click on one gives. */
 	private const SORTS = [
@@ -99,7 +104,8 @@ final class ReportPage implements ModuleInterface {
 		$sort  = self::sort( wp_unslash( $_GET ), $view );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-		$range   = self::range( $query, wp_date( 'Y-m-d' ) );
+		$today   = wp_date( 'Y-m-d' );
+		$range   = self::range( $query, $today );
 		$ready   = Store::exists();
 		$total   = $ready ? Store::total( $range['from'], $range['to'] ) : 0;
 		$views   = $ready ? Store::viewsTotal( $range['from'], $range['to'] ) : [ 'views' => 0, 'samples' => 0 ];
@@ -143,6 +149,9 @@ final class ReportPage implements ModuleInterface {
 					</span>
 				</p>
 				<?php
+				if ( $ready ) {
+					echo self::dailyChartFor( $range, $today ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- dailyChart() escapes.
+				}
 				if ( ! $ready ) {
 					echo '<p>' . esc_html__( 'No click data yet.', 'precision-analytics' ) . '</p>';
 				} elseif ( 'domain' === $view ) {
@@ -560,6 +569,200 @@ final class ReportPage implements ModuleInterface {
 		}
 		$p = min( 1.0, $samples / $views );
 		return sqrt( ( 1 - $p ) / $samples );
+	}
+
+	/**
+	 * The chart for a range: from the first day with figures (when the range
+	 * starts earlier) to today at the latest.
+	 *
+	 * @param array{preset:string,from:string,to:string} $range
+	 */
+	private static function dailyChartFor( array $range, string $today ): string {
+		$first = Store::firstDay();
+		if ( null === $first ) {
+			return '';
+		}
+		$from = max( $range['from'], $first );
+		$to   = min( $range['to'], $today );
+		if ( $from >= $to ) {
+			return '';
+		}
+		return self::dailyChart( self::days( Store::daily( $from, $to ), $from, $to ), $today, $from > $range['from'] ? $from : null );
+	}
+
+	/**
+	 * Every day from $from to $to (Y-m-d), with its figures from $daily or
+	 * none (pure; unit-tested).
+	 *
+	 * @param array<string,array{clicks:int,ctr_clicks:int,views:int,samples:int}> $daily Store::daily().
+	 * @return array<string,array{clicks:int,ctr_clicks:int,views:int,samples:int}>
+	 */
+	public static function days( array $daily, string $from, string $to ): array {
+		$out = [];
+		try {
+			$day  = new \DateTimeImmutable( $from, new \DateTimeZone( 'UTC' ) );
+			$last = new \DateTimeImmutable( $to, new \DateTimeZone( 'UTC' ) );
+		} catch ( \Exception $e ) {
+			return $out;
+		}
+		for ( ; $day <= $last; $day = $day->modify( '+1 day' ) ) {
+			$key         = $day->format( 'Y-m-d' );
+			$out[ $key ] = $daily[ $key ] ?? [ 'clicks' => 0, 'ctr_clicks' => 0, 'views' => 0, 'samples' => 0 ];
+		}
+		return $out;
+	}
+
+	/**
+	 * The y-axis for a count (pure; unit-tested): [top, step], the step a
+	 * whole 1, 2, 2.5 or 5 times a power of ten, five steps or fewer to a
+	 * top at or above $max.
+	 *
+	 * @return array{0:int,1:int}
+	 */
+	public static function countScale( int $max ): array {
+		if ( $max < 1 ) {
+			return [ 1, 1 ];
+		}
+		$rough = $max / 5;
+		$mag   = max( 1, 10 ** (int) floor( log10( $rough ) ) );
+		$step  = 10 * $mag;
+		foreach ( [ 1, 2, 2.5, 5 ] as $f ) {
+			if ( 2.5 === $f && $mag < 10 ) {
+				continue; // 2.5 is no step for a count.
+			}
+			if ( $f * $mag >= $rough ) {
+				$step = $f * $mag;
+				break;
+			}
+		}
+		$step = (int) round( $step );
+		return [ (int) ( ceil( $max / $step ) * $step ), $step ];
+	}
+
+	/** A day in the site's date format, saying so when it is today and still under way. */
+	private static function dayName( string $day, string $today ): string {
+		return AdBlockReport::dayLabel( $day ) . ( $day === $today ? ' ' . __( '(so far)', 'precision-analytics' ) : '' );
+	}
+
+	/**
+	 * A day's tooltip on the chart: its clicks and, once views were counted,
+	 * its views and click-through rate.
+	 *
+	 * @param array{clicks:int,ctr_clicks:int,views:int,samples:int} $d
+	 */
+	private static function dayTip( string $day, array $d, string $today ): string {
+		/* translators: %s: a number of clicks. */
+		$lines = [ self::dayName( $day, $today ), sprintf( _n( '%s click', '%s clicks', $d['clicks'], 'precision-analytics' ), number_format_i18n( $d['clicks'] ) ) ];
+		if ( $d['views'] > 0 ) {
+			/* translators: %s: a number of views, "≈" first when estimated. */
+			$lines[] = sprintf( _n( '%s view', '%s views', $d['views'], 'precision-analytics' ), self::viewsLabel( $d['views'], $d['samples'] ) );
+			/* translators: %s: a percentage. */
+			$lines[] = sprintf( __( '%s click-through rate', 'precision-analytics' ), self::ctrLabel( $d['ctr_clicks'], $d['views'] ) );
+		}
+		return implode( "\n", $lines );
+	}
+
+	/**
+	 * Clicks day by day (pure apart from translation and dates; unit-tested):
+	 * one line, its last stretch dashed when it ends today (still under way);
+	 * a tooltip a day with its clicks, views and click-through rate; every
+	 * day's figures in a table beneath. Nothing under two days, or with no
+	 * click at all.
+	 *
+	 * @param array<string,array{clicks:int,ctr_clicks:int,views:int,samples:int}> $days  Y-m-d => figures, every day, oldest first.
+	 * @param string                                                                $today Y-m-d.
+	 * @param string|null                                                           $since The first day with figures, when the range starts before it.
+	 */
+	public static function dailyChart( array $days, string $today, ?string $since = null ): string {
+		$count = count( $days );
+		$max   = $count > 0 ? (int) max( array_column( $days, 'clicks' ) ) : 0;
+		if ( $count < 2 || $max < 1 ) {
+			return '';
+		}
+		[ $top, $step ] = self::countScale( $max );
+		$x              = static fn( int $i ): float => $i * self::PLOT_W / ( $count - 1 );
+		$y              = static fn( int $v ): float => self::PLOT_H * ( 1 - $v / $top );
+		$num            = static fn( float $v ): string => (string) round( $v, 1 );
+		$keys           = array_keys( $days );
+		$sofar          = $keys[ $count - 1 ] === $today;
+		$points         = [];
+		foreach ( $keys as $i => $day ) {
+			$points[] = $num( $x( $i ) ) . ' ' . $num( $y( $days[ $day ]['clicks'] ) );
+		}
+
+		// The plot: gridlines, the line (today's stretch dashed), a dot at its end, then a hover column a day.
+		$svg = '<svg class="pa-trend__svg" viewBox="0 0 ' . self::PLOT_W . ' ' . self::PLOT_H . '" preserveAspectRatio="none">';
+		for ( $v = 0; $v <= $top; $v += $step ) {
+			$svg .= '<path class="pa-trend__grid' . ( 0 === $v ? ' pa-trend__base' : '' ) . '" d="M0 ' . $num( $y( $v ) ) . 'H' . self::PLOT_W . '" vector-effect="non-scaling-stroke"/>';
+		}
+		$svg .= '<path class="pa-trend__line pa-trend__s1" d="M' . implode( 'L', $sofar ? array_slice( $points, 0, -1 ) : $points ) . '" vector-effect="non-scaling-stroke"/>';
+		if ( $sofar ) {
+			$svg .= '<path class="pa-trend__line pa-trend__sofar pa-trend__s1" d="M' . $points[ $count - 2 ] . 'L' . $points[ $count - 1 ] . '" vector-effect="non-scaling-stroke"/>';
+		}
+		$end  = 'M' . $points[ $count - 1 ] . 'h0';
+		$svg .= '<path class="pa-trend__ring" d="' . $end . '" vector-effect="non-scaling-stroke"/><path class="pa-trend__dot pa-trend__s1" d="' . $end . '" vector-effect="non-scaling-stroke"/>';
+		$dx   = self::PLOT_W / ( $count - 1 );
+		foreach ( $keys as $i => $day ) {
+			$from = max( 0.0, $x( $i ) - $dx / 2 );
+			$to   = min( (float) self::PLOT_W, $x( $i ) + $dx / 2 );
+			$svg .= '<g class="pa-trend__day"><rect x="' . $num( $from ) . '" y="0" width="' . $num( $to - $from ) . '" height="' . self::PLOT_H . '"/>'
+				. '<path class="pa-trend__cross" d="M' . $num( $x( $i ) ) . ' 0V' . self::PLOT_H . '" vector-effect="non-scaling-stroke"/>'
+				. '<title>' . esc_html( self::dayTip( (string) $day, $days[ $day ], $today ) ) . '</title></g>';
+		}
+		$svg .= '</svg>';
+
+		$ticks = '';
+		for ( $v = $top; $v >= 0; $v -= $step ) {
+			$ticks .= '<span style="top:' . $num( $y( $v ) - 8 ) . 'px">' . esc_html( number_format_i18n( $v ) ) . '</span>';
+		}
+
+		// The dates under the plot: the first, the last and (from five days) the middle one.
+		$dates = '<span class="pa-trend__x0">' . esc_html( AdBlockReport::shortDay( (string) $keys[0] ) ) . '</span>';
+		if ( $count >= 5 ) {
+			$mid    = intdiv( $count - 1, 2 );
+			$dates .= '<span class="pa-trend__xm" style="left:' . $num( $mid / ( $count - 1 ) * 100 ) . '%">' . esc_html( AdBlockReport::shortDay( (string) $keys[ $mid ] ) ) . '</span>';
+		}
+		$dates .= '<span class="pa-trend__x1">' . esc_html( AdBlockReport::shortDay( (string) $keys[ $count - 1 ] ) ) . '</span>';
+
+		$html = '<figure class="pa-trend pa-trend--one"><figcaption class="pa-trend__title">' . esc_html__( 'Clicks per day', 'precision-analytics' )
+			. '<span class="screen-reader-text"> ' . esc_html(
+				sprintf(
+					/* translators: 1: first day, 2: last day. */
+					__( '(%1$s – %2$s). Every day\'s figures are in the table below the chart.', 'precision-analytics' ),
+					AdBlockReport::dayLabel( (string) $keys[0] ),
+					AdBlockReport::dayLabel( (string) $keys[ $count - 1 ] )
+				)
+			) . '</span></figcaption>'
+			. '<div class="pa-trend__chart" aria-hidden="true">'
+			. '<div class="pa-trend__y">' . $ticks . '</div>'
+			. '<div class="pa-trend__plot">' . $svg . '</div>'
+			. '<div class="pa-trend__x">' . $dates . '</div>'
+			. '</div>';
+
+		$note = __( 'Hover a day for its figures.', 'precision-analytics' );
+		if ( $sofar ) {
+			$note .= ' ' . __( 'The dashed end is today, still under way.', 'precision-analytics' );
+		}
+		if ( null !== $since ) {
+			/* translators: %s: a date. */
+			$note .= ' ' . sprintf( __( 'The chart starts on %s, the first day with figures.', 'precision-analytics' ), AdBlockReport::dayLabel( $since ) );
+		}
+		$html .= '<p class="description">' . esc_html( $note ) . '</p>';
+
+		// The same figures as a table: the chart's text twin.
+		$rows = '';
+		foreach ( $days as $day => $d ) {
+			$rows .= '<tr><th scope="row">' . esc_html( self::dayName( (string) $day, $today ) ) . '</th>'
+				. '<td class="num">' . esc_html( number_format_i18n( $d['clicks'] ) ) . '</td>'
+				. '<td class="num">' . esc_html( self::viewsLabel( $d['views'], $d['samples'] ) ) . '</td>'
+				. '<td class="num">' . esc_html( self::ctrLabel( $d['ctr_clicks'], $d['views'] ) ) . '</td></tr>';
+		}
+		return $html . '<details class="pa-trend__table"><summary>' . esc_html__( 'Every day\'s figures', 'precision-analytics' ) . '</summary>'
+			. '<div class="pa-table-wrap"><table class="pa-table"><thead><tr><th scope="col">' . esc_html__( 'Day', 'precision-analytics' ) . '</th>'
+			. '<th scope="col" class="num">' . esc_html__( 'Clicks', 'precision-analytics' ) . '</th>'
+			. '<th scope="col" class="num">' . esc_html__( 'Views', 'precision-analytics' ) . '</th>'
+			. '<th scope="col" class="num">' . esc_html__( 'Click-through rate', 'precision-analytics' ) . '</th></tr></thead>'
+			. '<tbody>' . $rows . '</tbody></table></div></details></figure>';
 	}
 
 	private static function ctrLabel( int $clicks, int $views ): string {

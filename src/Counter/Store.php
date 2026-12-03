@@ -39,6 +39,9 @@ final class Store {
 	/** Days of hourly rows kept. */
 	public const KEEP_DAYS = 35;
 
+	/** What importWpp() returns when WP Popular Posts stopped before the oldest hour kept. */
+	public const TOO_LATE = -1;
+
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'pa_pageviews';
@@ -261,9 +264,13 @@ final class Store {
 	 * Popular Posts' last recorded view stay — it has the earlier ones too.
 	 * Copied while it is still counting, that is next to none; copied after
 	 * it was turned off, every view since, from the hours kept (KEEP_DAYS;
-	 * the hour it stopped in pro rata). Posts it has no count for keep
-	 * theirs. Null when its table isn't there or the copy failed; else how
-	 * many posts got a count.
+	 * the hour it stopped in pro rata). Copied again with no view recorded
+	 * since the last copy, only the base is refreshed: the counter has added
+	 * every view since to the totals, older hours included. Posts it has no
+	 * count for keep theirs. TOO_LATE, copying nothing, when it stopped
+	 * before the oldest hour kept (the views counted in between can't be
+	 * told apart any more); null when its table isn't there or the copy
+	 * failed; else how many posts got a count.
 	 */
 	public static function importWpp( ?int $now = null ): ?int {
 		global $wpdb;
@@ -271,9 +278,14 @@ final class Store {
 		if ( ! self::totalsExist() || ! self::wppExists() ) {
 			return null;
 		}
-		$now    = $now ?? time();
-		$stop   = self::wppStopped( $now );
-		$hour   = self::hourOf( $stop );
+		$now   = $now ?? time();
+		$stop  = self::wppStopped( $now );
+		$hour  = self::hourOf( $stop );
+		$prior = get_option( self::IMPORTED_OPTION );
+		$again = is_array( $prior ) && (int) ( $prior['from'] ?? 0 ) === $stop;
+		if ( ! $again && $hour < self::hourOf( $now ) - self::KEEP_DAYS * 86400 ) {
+			return self::TOO_LATE;
+		}
 		$end    = min( $now, $hour + 3600 );
 		$share  = $end > $hour ? ( $end - $stop ) / ( $end - $hour ) : 0.0; // Of the views counted in the hour it stopped in, the part after.
 		$types  = Counter::postTypes();
@@ -282,7 +294,7 @@ final class Store {
 		$in     = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		$copied = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in is a list of %s placeholders.
-				"INSERT INTO {$totals} (post_id, base, views) SELECT d.postid, d.pageviews, COALESCE(h.since, 0) FROM {$wpp} d INNER JOIN {$wpdb->posts} p ON p.ID = d.postid LEFT JOIN (SELECT post_id, SUM(IF(hour = %d, ROUND(views * %f), views)) AS since FROM {$table} WHERE hour >= %d GROUP BY post_id) h ON h.post_id = d.postid WHERE d.pageviews > 0 AND p.post_type IN ({$in}) ON DUPLICATE KEY UPDATE base = VALUES(base), views = VALUES(views)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				"INSERT INTO {$totals} (post_id, base, views) SELECT d.postid, d.pageviews, COALESCE(h.since, 0) FROM {$wpp} d INNER JOIN {$wpdb->posts} p ON p.ID = d.postid LEFT JOIN (SELECT post_id, SUM(IF(hour = %d, ROUND(views * %f), views)) AS since FROM {$table} WHERE hour >= %d GROUP BY post_id) h ON h.post_id = d.postid WHERE d.pageviews > 0 AND p.post_type IN ({$in}) ON DUPLICATE KEY UPDATE base = VALUES(base)" . ( $again ? '' : ', views = VALUES(views)' ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- only fixed SQL text is added.
 				array_merge( [ $hour, $share, $hour ], $types )
 			)
 		);
@@ -521,6 +533,48 @@ final class Store {
 			$out[ (int) $r['post_id'] ] = (int) $r['views'];
 		}
 		return $out;
+	}
+
+	/**
+	 * These posts' counted views together, hour by hour, from the hour
+	 * starting at $first to the one starting at $last (both counted whole):
+	 * hour start => views, in one grouped query; null if it failed.
+	 *
+	 * @param int[] $ids
+	 * @return array<int,int>|null
+	 */
+	public static function hoursOf( array $ids, int $first, int $last ): ?array {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ), static fn( int $id ): bool => $id > 0 ) );
+		if ( ! $ids || $last < $first ) {
+			return [];
+		}
+		$table = self::table();
+		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$rows  = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare( "SELECT hour, SUM(views) AS views FROM {$table} WHERE post_id IN ({$in}) AND hour >= %d AND hour <= %d GROUP BY hour", array_merge( $ids, [ $first, $last ] ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- one placeholder per ID.
+			ARRAY_A
+		);
+		if ( ! is_array( $rows ) || ! empty( $wpdb->last_error ) ) {
+			return null;
+		}
+		$out = [];
+		foreach ( $rows as $r ) {
+			$out[ (int) $r['hour'] ] = (int) $r['views'];
+		}
+		return $out;
+	}
+
+	/**
+	 * Every post's counted views in the hours starting from $from up to (not
+	 * including) $to — hour starts — in one query on the hour index; null if
+	 * the query failed.
+	 */
+	public static function sumViews( int $from, int $to ): ?int {
+		global $wpdb;
+		$table = self::table();
+		$sum   = $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(views), 0) FROM {$table} WHERE hour >= %d AND hour < %d", self::hourOf( $from ), self::hourOf( $to ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		return null === $sum || ! empty( $wpdb->last_error ) ? null : (int) $sum;
 	}
 
 	/**

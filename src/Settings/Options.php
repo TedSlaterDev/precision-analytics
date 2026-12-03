@@ -31,6 +31,7 @@ final class Options {
 				'transport'      => 'gtag', // 'gtag' | 'gtm'.
 				'gtm_id'         => '',     // GTM-XXXXXXX (transport = gtm).
 				'debug_mode'     => false,  // Sends debug_mode → GA4 DebugView.
+				'tag_path'       => '',     // Google tag gateway path (e.g. /metrics); '' = googletagmanager.com.
 			],
 			'attributes' => [
 				// Which post/viewer facts to send as GA4 event parameters.

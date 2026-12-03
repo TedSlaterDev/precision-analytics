@@ -227,16 +227,18 @@ final class SettingsTabsTest extends TestCase {
 		$this->assertStringNotContainsString( 'options.php', $html, 'The View counts forms save on their own (admin-post), not with the settings.' );
 		$this->assertStringContainsString( 'Reader features are off', $html );
 		$this->assertStringContainsString( 'The site view counter is off', $html );
-		foreach ( [ 'pa-sc-window', 'pa-sc-published', 'pa-sc-count', 'pa-sc-offset', 'pa-sc-layout', 'pa-sc-images', 'pa-sc-numbers', 'pa-sc-author', 'pa-sc-views', 'pa-sc-short', 'pa-sc-size', 'pa-sc-color', 'pa-sc-title', 'pa-sc-code', 'pa-sc-copy', 'pa-sc-preview' ] as $id ) {
+		foreach ( [ 'pa-sc-window', 'pa-sc-published', 'pa-sc-count', 'pa-sc-offset', 'pa-sc-layout', 'pa-sc-images', 'pa-sc-numbers', 'pa-sc-author', 'pa-sc-date', 'pa-sc-views', 'pa-sc-short', 'pa-sc-size', 'pa-sc-color', 'pa-sc-title', 'pa-sc-code', 'pa-sc-copy', 'pa-sc-preview' ] as $id ) {
 			$this->assertStringContainsString( 'id="' . $id . '"', $html );
 		}
 		$this->assertStringContainsString( '<option value="3h" selected="selected">', $html, 'The last 3 hours…' );
 		$this->assertStringContainsString( '<option value="7" selected="selected">', $html, '…published this week, by default.' );
-		$this->assertStringContainsString( '"defaults":{"window":"3h","published":"7","count":"5","offset":"0","layout":"list","images":"yes","numbers":"yes","author":"no","views":"no","short":"no","size":"","color":"text","title":"Trending Now","utm_source":""},"plainTitle":"Trending:"', $scripts[0] );
+		$this->assertStringContainsString( '"defaults":{"window":"3h","published":"7","count":"5","offset":"0","layout":"list","images":"yes","numbers":"yes","author":"no","date":"no","views":"no","short":"no","size":"","color":"text","title":"Trending Now","utm_source":""},"plainTitle":"Trending:"', $scripts[0] );
 		$this->assertStringContainsString( '<option value="all">all time</option>', $html, 'All time, from the all-time counts.' );
+		$this->assertStringContainsString( '<input type="checkbox" id="pa-sc-date" /> Dates (the day each story was published, in the site&#039;s date format)', $html, 'Off by default.' );
+		$this->assertStringContainsString( 'date:el.date.checked?"yes":"no"', $scripts[0], 'Written as date="yes" when ticked (only then: its default is "no").' );
 		$this->assertStringContainsString( 'id="pa-sc-count" min="1" max="25"', $html );
 		$this->assertStringContainsString( 'id="pa-sc-offset" min="0" max="25"', $html );
-		$this->assertStringContainsString( 'var unplain=["count","images","numbers","author","views","short","size","color"];', $scripts[0], 'The plain line has no author, but can start further down.' );
+		$this->assertStringContainsString( 'var unplain=["count","images","numbers","author","date","views","short","size","color"];', $scripts[0], 'The plain line has no author, but can start further down.' );
 		$this->assertStringContainsString( '<option value="plain">Plain — one line (&quot;Trending: Headline&quot;)</option>', $html );
 		$this->assertStringContainsString( 'id="pa-sc-utm"', $html, 'Link tracking, for any layout.' );
 		$this->assertStringContainsString( 'var dv=k==="title"&&v.layout==="plain"?c.plainTitle:c.defaults[k];', $scripts[0], 'A plain line\'s heading is "Trending:" unless it says otherwise.' );

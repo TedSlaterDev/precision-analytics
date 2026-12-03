@@ -41,6 +41,15 @@ final class PostViewsPeriodTest extends TestCase {
 		$this->assertSame( '2015-08-14', AuthorViews::period( '2001-01-01', '2015-12-31' )['start'] ?? null, 'Before Google\'s first date: from that date.' );
 	}
 
+	public function testTheReportTagCallsDatesThatArentAPeriodMissingNotZero(): void {
+		require_once dirname( __DIR__ ) . '/src/template-tags.php';
+		Functions\when( 'get_post_status' )->alias( static fn( $id ) => 5 === (int) $id ? 'publish' : 'draft' );
+		$report = pa_post_views_report( [ 5, 6 ], '2026-02-30', '2026-03-01' );
+		$this->assertSame( [], $report['views'] );
+		$this->assertSame( [ 5 ], $report['missing'], 'A template that checks "missing" never shows 0 as a complete total.' );
+		$this->assertStringContainsString( 'Y-m-d', $report['message'] );
+	}
+
 	public function testNotADatePeriodStillToComeOrBackwardsIsNone(): void {
 		$this->assertNull( AuthorViews::period( '2026-02-30', '2026-03-01' ), 'Not a date (no 30 February rolling into March).' );
 		$this->assertNull( AuthorViews::period( '2026-1-01', '2026-01-31' ), 'Not Y-m-d.' );

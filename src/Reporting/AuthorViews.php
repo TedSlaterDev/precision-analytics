@@ -30,6 +30,13 @@ final class AuthorViews implements ModuleInterface {
 	/** Most posts one column request (or pa_post_views() call) may ask about. */
 	public const MAX_POSTS = 200;
 
+	/**
+	 * Where Google grouped rows into "(other)", the counter stands in for a
+	 * post only when Google's figure is under this share of the counter's
+	 * (or Google has no row for it) — see cameUpShort().
+	 */
+	public const SHORT_SHARE = 0.2;
+
 	public function __construct(
 		private Options $options,
 		private Reports $reports,
@@ -515,15 +522,17 @@ final class AuthorViews implements ModuleInterface {
 
 	/**
 	 * Whether the counter's count shows Google's figure for the same time
-	 * came up short, not just its own lead or noise: half as much again at
-	 * least (the counter also counts visitors who block GA4), and more than
-	 * twice its sampling error above it (each counted view stands for 1 in
-	 * N). Google's "(other)" losses on a busy property are far larger — a
+	 * came up short, not just its own lead or noise: Google had no row for
+	 * the post, or one under SHORT_SHARE of the counter's count, and the
+	 * count is more than twice its sampling error above it (each counted
+	 * view stands for 1 in N). The counter also counts visitors who block
+	 * GA4, so on a busy site it can run at two or three times Google's figure
+	 * for every post; only a gap far wider than that is an "(other)" loss — a
 	 * handful where there were thousands.
 	 */
 	private function cameUpShort( int $google, int $counter ): bool {
 		$rate = max( 1, Counter::rate( $this->options ) );
-		return $counter >= 1.5 * $google && $counter - $google > 2 * max( $rate, sqrt( $counter * $rate ) );
+		return $google < self::SHORT_SHARE * $counter && $counter - $google > 2 * max( $rate, sqrt( $counter * $rate ) );
 	}
 
 	/** Whether the site view counter may stand in for Google's figures: on, and Google not sampling visitors. */
@@ -728,29 +737,122 @@ final class AuthorViews implements ModuleInterface {
 	/**
 	 * pa_post_views() and pa_post_views_between(): the published posts
 	 * among these (up to MAX_POSTS) and their figures, post ID => views; []
-	 * while Reporting isn't connected.
+	 * while Reporting isn't connected. A post Google couldn't answer for
+	 * just now (with no copy kept) is left out, unless the counter's kept
+	 * hours cover its whole life (or the whole period).
 	 *
 	 * @param int[]                                               $post_ids
 	 * @param array{start:string,end:string,from:int,to:int}|null $period   See period(); null: since publication.
 	 * @return array<int,int>
 	 */
 	public static function forTemplate( Options $options, array $post_ids, ?array $period = null ): array {
-		$reports = new Reports( $options );
-		$ids     = [];
-		foreach ( array_slice( array_values( array_unique( array_map( 'intval', $post_ids ) ) ), 0, self::MAX_POSTS ) as $id ) {
+		return self::report( $options, array_slice( array_values( array_unique( array_map( 'intval', $post_ids ) ) ), 0, self::MAX_POSTS ), $period )['views'];
+	}
+
+	/**
+	 * pa_post_views_report(): forTemplate()'s figures for any number of
+	 * posts (asked about MAX_POSTS at a time), with what a template needs to
+	 * say how far they can be trusted:
+	 *   • 'views'     post ID => views, the posts that have a figure;
+	 *   • 'total'     their sum;
+	 *   • 'missing'   published posts with no figure on this load (Google
+	 *                 couldn't answer just now, or the counter's count would
+	 *                 be only part of the post's views): not 0, not known yet;
+	 *   • 'estimated' posts whose figure is the site view counter's count,
+	 *                 not Google's (Google grouped rows into "(other)" and came
+	 *                 up short, or couldn't answer);
+	 *   • 'stale'     some figures are a copy kept from an earlier load,
+	 *                 because Google didn't answer just now;
+	 *   • 'as_of'     where Google's figures end (a timestamp; null if unknown);
+	 *   • 'message'   one plain sentence or more saying the above, '' when
+	 *                 every figure is Google's, current and present.
+	 * Unpublished posts are left out of every list.
+	 *
+	 * @param int[]                                               $post_ids
+	 * @param array{start:string,end:string,from:int,to:int}|null $period   See period(); null: since publication.
+	 * @return array{views:array<int,int>,total:int,missing:int[],estimated:int[],stale:bool,as_of:?int,message:string}
+	 */
+	public static function report( Options $options, array $post_ids, ?array $period = null ): array {
+		$out = [ 'views' => [], 'total' => 0, 'missing' => [], 'estimated' => [], 'stale' => false, 'as_of' => null, 'message' => '' ];
+		$ids = [];
+		foreach ( array_values( array_unique( array_map( 'intval', $post_ids ) ) ) as $id ) {
 			if ( $id > 0 && 'publish' === get_post_status( $id ) ) {
 				$ids[] = $id;
 			}
 		}
-		if ( ! $ids || ! $reports->isConfigured() ) {
-			return [];
+		if ( ! $ids ) {
+			return $out;
 		}
-		$figures = ( new self( $options, $reports, new Explorer( $options, $reports ) ) )->figures( $ids, $period );
-		$out     = [];
-		foreach ( $figures['views'] as $id => $views ) {
-			$out[ (int) $id ] = (int) $views;
+		$reports = new Reports( $options );
+		if ( ! $reports->isConfigured() ) {
+			$out['missing'] = $ids;
+			$out['message'] = __( 'Reporting isn\'t connected, so there are no figures yet.', 'precision-analytics' );
+			return $out;
 		}
+		$self = new self( $options, $reports, new Explorer( $options, $reports ) );
+		// Where Google couldn't answer and had no copy, the counter's count stands in — but it keeps only
+		// KEEP_DAYS of hours, so for a post (or period) reaching back further it is a part passed off as the
+		// whole: such a post is left out instead (the template's next load asks Google again).
+		$kept   = CounterStore::hourOf( time() ) - CounterStore::KEEP_DAYS * 86400;
+		$failed = false;
+		$copy   = '';
+		foreach ( array_chunk( $ids, self::MAX_POSTS ) as $chunk ) {
+			$figures = $self->figures( $chunk, $period );
+			$counted = array_flip( array_merge( $figures['dim'], $figures['floored'] ) );
+			foreach ( $figures['views'] as $id => $views ) {
+				$id = (int) $id;
+				if ( in_array( (string) $id, $figures['dim'], true ) && max( self::publishedAt( $id ), (int) ( $period['from'] ?? 0 ) ) < $kept ) {
+					continue;
+				}
+				$out['views'][ $id ] = (int) $views;
+				if ( isset( $counted[ (string) $id ] ) ) {
+					$out['estimated'][] = $id;
+				}
+			}
+			if ( null !== $figures['through'] ) {
+				$out['as_of'] = null === $out['as_of'] ? $figures['through'] : min( $out['as_of'], $figures['through'] );
+			}
+			$failed = $failed || null !== $figures['error'];
+			if ( $figures['stale'] && ! $out['stale'] ) {
+				$out['stale'] = true;
+				$copy         = $figures['copied'];
+			}
+		}
+		$out['missing'] = array_values( array_diff( $ids, array_keys( $out['views'] ) ) );
+		$out['total']   = (int) array_sum( $out['views'] );
+		$out['message'] = self::reportMessage( $out, $failed, $copy, Counter::rate( $options ) );
 		return $out;
+	}
+
+	/**
+	 * report()'s plain message: what is missing, estimated or old ('' when
+	 * nothing is).
+	 *
+	 * @param array{missing:int[],estimated:int[],stale:bool} $report
+	 */
+	private static function reportMessage( array $report, bool $failed, string $copy, int $rate ): string {
+		$say = [];
+		if ( $report['missing'] ) {
+			$n     = count( $report['missing'] );
+			$say[] = $failed
+				/* translators: %s: a number of posts. */
+				? sprintf( _n( 'Google couldn\'t answer for %s post just now, so its views aren\'t included: reload in a minute or two.', 'Google couldn\'t answer for %s posts just now, so their views aren\'t included: reload in a minute or two.', $n, 'precision-analytics' ), number_format_i18n( $n ) )
+				/* translators: %s: a number of posts. */
+				: sprintf( _n( '%s post has no figure yet, so its views aren\'t included.', '%s posts have no figure yet, so their views aren\'t included.', $n, 'precision-analytics' ), number_format_i18n( $n ) );
+		}
+		if ( $report['estimated'] ) {
+			$n     = count( $report['estimated'] );
+			$say[] = sprintf(
+				/* translators: 1: a number of posts, 2: a number (1 in N views). */
+				_n( 'For %1$s post the figure is this site\'s own count (it samples 1 in %2$s views), not Google\'s.', 'For %1$s posts the figure is this site\'s own count (it samples 1 in %2$s views), not Google\'s.', $n, 'precision-analytics' ),
+				number_format_i18n( $n ),
+				number_format_i18n( $rate )
+			);
+		}
+		if ( $report['stale'] && '' !== $copy ) {
+			$say[] = $copy;
+		}
+		return implode( ' ', $say );
 	}
 
 	/**
@@ -786,11 +888,13 @@ final class AuthorViews implements ModuleInterface {
 	 * decided who may see them; also forTemplate()) — or, with a $period,
 	 * the same over that period only. 'views': post ID => views; 'tips',
 	 * 'dim' and 'fresh' (post IDs as strings) say how each figure was made;
-	 * 'through': where Google's figures end (null if unknown).
+	 * 'floored' (post IDs as strings): the counter's count where Google's
+	 * came up short; 'through': where Google's figures end (null if
+	 * unknown); 'copied': the stale note alone, without Google's error.
 	 *
 	 * @param int[]                                               $ids
 	 * @param array{start:string,end:string,from:int,to:int}|null $period See period(); null: since publication.
-	 * @return array{views:array<string,int>,tips:array<string,string>,dim:string[],fresh:string[],through:?int,stale:bool,title:string,error:?\WP_Error}
+	 * @return array{views:array<string,int>,tips:array<string,string>,dim:string[],fresh:string[],through:?int,stale:bool,title:string,error:?\WP_Error,floored:string[],copied:string}
 	 */
 	public function figures( array $ids, ?array $period = null ): array {
 		$result = null === $period ? $this->explorer->postViews( $ids ) : $this->explorer->rangeViews( $ids, $period['start'], $period['end'] );
@@ -808,8 +912,11 @@ final class AuthorViews implements ModuleInterface {
 		$through  = $result['views'] ? $this->explorer->dataThrough() : null;
 		$since    = [];
 		foreach ( array_keys( $result['views'] ) as $id ) {
-			// A period that ended before today: Google's figures cover it, nothing to top up.
-			$since[ $id ] = (int) ( $result['through'][ $id ] ?? 0 ) > 0 ? (int) $result['through'][ $id ] : ( null === $period ? (int) $through : 0 );
+			// A period that ended before today: Google's figures cover it, nothing to top up. One running
+			// today is topped up from where Google's figures end, but never from before its first day
+			// (early in the day Google's newest hour can still be yesterday's).
+			$ends_at      = (int) ( $result['through'][ $id ] ?? 0 );
+			$since[ $id ] = $ends_at > 0 ? max( $ends_at, (int) ( $period['from'] ?? 0 ) ) : ( null === $period ? (int) $through : 0 );
 		}
 		$since   = array_filter( $since );
 		// Figures from an answer where Google grouped rows into "(other)" can be short: the counter's
@@ -866,11 +973,12 @@ final class AuthorViews implements ModuleInterface {
 				number_format_i18n( Counter::rate( $this->options ) )
 			);
 		}
-		$stale = $result['stale'] && $result['fetched'] > 0;
-		$title = $stale
+		$stale  = $result['stale'] && $result['fetched'] > 0;
+		$copied = $stale
 			/* translators: %s: date and/or time. */
 			? sprintf( __( 'Figures from %s — Google didn\'t answer just now.', 'precision-analytics' ), ReportsPage::when( (int) $result['fetched'] ) )
 			: '';
+		$title  = $copied;
 		if ( $stale && $result['error'] ) {
 			$title .= ' ' . ReportsPage::publicMessage( $result['error'] );
 		}
@@ -900,6 +1008,8 @@ final class AuthorViews implements ModuleInterface {
 			'stale'   => $stale,
 			'title'   => $title,
 			'error'   => $result['error'] ?: null,
+			'floored' => array_map( 'strval', array_keys( $floors ) ),
+			'copied'  => $copied,
 		];
 	}
 

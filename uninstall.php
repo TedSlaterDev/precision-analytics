@@ -46,6 +46,7 @@ delete_option( 'precision_analytics_views_extra' );
 delete_option( 'precision_analytics_trending' );
 delete_option( 'precision_analytics_box_sources' ); // The box lists pages show (Trending::SOURCES_OPTION).
 delete_option( 'precision_analytics_reading' );
+delete_option( 'precision_analytics_front_scripts' ); // The purge notice's state (Support\FrontScripts::OPTION).
 delete_option( 'widget_pa_trending' ); // The Trending Now widget's settings.
 
 wp_clear_scheduled_hook( 'precision_analytics_sync' );

@@ -75,6 +75,35 @@ final class UpgradeSafetyTest extends TestCase {
 		$this->assertFalse( ServiceAccountKey::sealLegacy(), 'Sealed once; nothing left to do.' );
 	}
 
+	public function testAnUpdateStartsThePurgeNoticeAFreshInstallDoesnt(): void {
+		Functions\when( 'get_option' )->alias( fn( $name, $default = false ) => $this->store[ $name ] ?? $default );
+		Functions\when( 'update_option' )->alias(
+			function ( $name, $value ) {
+				$this->store[ $name ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'is_admin' )->justReturn( true );
+		Functions\when( 'wp_doing_cron' )->justReturn( false );
+		Functions\when( 'did_action' )->justReturn( 0 );
+		Functions\when( 'add_shortcode' )->justReturn( null );
+		Functions\when( 'wp_next_scheduled' )->justReturn( false );
+		Functions\when( 'wp_schedule_event' )->justReturn( true );
+		Functions\when( 'wp_clear_scheduled_hook' )->justReturn( 0 );
+		Functions\when( 'delete_option' )->justReturn( true );
+		if ( ! defined( 'PRECISION_ANALYTICS_BASENAME' ) ) {
+			define( 'PRECISION_ANALYTICS_BASENAME', 'precision-analytics/precision-analytics.php' );
+		}
+		$option = \OrchardGrove\PrecisionAnalytics\Support\FrontScripts::OPTION;
+		foreach ( [ 'a fresh install' => [ [], false ], 'an update' => [ [ 'precision_analytics_version' => '0.10.6' ], true ] ] as $case => [ $store, $notice ] ) {
+			$this->store = $store;
+			( new \ReflectionProperty( Plugin::class, 'instance' ) )->setValue( null, null );
+			Plugin::instance()->boot();
+			$this->assertSame( \OrchardGrove\PrecisionAnalytics\Support\FrontScripts::VERSION, $this->store[ $option ]['v'] ?? null, $case );
+			$this->assertSame( $notice, ( $this->store[ $option ]['since'] ?? 0 ) > 0, $case );
+		}
+	}
+
 	public function testUninstallClearsTheAccessTokenFromAnyObjectCache(): void {
 		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 			define( 'WP_UNINSTALL_PLUGIN', 'precision-analytics/precision-analytics.php' );
@@ -113,7 +142,7 @@ final class UpgradeSafetyTest extends TestCase {
 		foreach ( [ 'precision_analytics_token', 'precision_analytics_oauth_token', 'precision_analytics_oauth_state', 'precision_analytics_recent_titles', 'precision_analytics_notice' ] as $name ) {
 			$this->assertContains( 'transient:' . $name, $this->deleted, $name );
 		}
-		foreach ( [ 'precision_analytics_summary_read', 'precision_analytics_unsealable', 'precision_analytics_property_tz', 'precision_analytics_reporting_verified', \OrchardGrove\PrecisionAnalytics\Reader\Trending::SOURCES_OPTION, \OrchardGrove\PrecisionAnalytics\Reporting\LiveTally::OPTION ] as $name ) {
+		foreach ( [ 'precision_analytics_summary_read', 'precision_analytics_unsealable', 'precision_analytics_property_tz', 'precision_analytics_reporting_verified', \OrchardGrove\PrecisionAnalytics\Reader\Trending::SOURCES_OPTION, \OrchardGrove\PrecisionAnalytics\Reporting\LiveTally::OPTION, \OrchardGrove\PrecisionAnalytics\Support\FrontScripts::OPTION ] as $name ) {
 			$this->assertContains( 'option:' . $name, $this->deleted, $name );
 		}
 	}

@@ -3,9 +3,11 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Reporting;
 
+use OrchardGrove\PrecisionAnalytics\Brand;
 use OrchardGrove\PrecisionAnalytics\Clicks\ReportPage as ClicksReport;
 use OrchardGrove\PrecisionAnalytics\Counter\AdBlockReport;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
+use OrchardGrove\PrecisionAnalytics\Counter\Gap;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
 use WP_Error;
@@ -50,6 +52,12 @@ final class ReportsPage implements ModuleInterface {
 		add_action( 'admin_enqueue_scripts', [ $this, 'assets' ] );
 		add_action( 'wp_ajax_precision_analytics_live', [ $this, 'handleLive' ] );
 		add_action( 'admin_page_access_denied', [ $this, 'redirectOldClicks' ] );
+		if ( class_exists( AdBlockReport::class ) && method_exists( AdBlockReport::class, 'handleCsv' ) ) { // Absent while an upload is still copying files.
+			add_action( 'admin_post_' . AdBlockReport::CSV, [ new AdBlockReport( $this->options ), 'handleCsv' ] );
+		}
+		if ( class_exists( Gap::class ) ) {
+			add_action( 'wp_ajax_' . Gap::ACTION, [ new Gap( $this->options ), 'handle' ] );
+		}
 	}
 
 	/**
@@ -63,7 +71,7 @@ final class ReportsPage implements ModuleInterface {
 			self::capability(),
 			self::SLUG,
 			[ $this, 'render' ],
-			'dashicons-chart-area',
+			Brand::menuIcon(),
 			80
 		);
 		add_submenu_page(
@@ -114,17 +122,7 @@ final class ReportsPage implements ModuleInterface {
 		$tab = isset( $tabs[ $tab ] ) ? $tab : 'live';
 		?>
 		<div class="wrap pa-settings pa-reports">
-			<div class="pa-header">
-				<div class="pa-brand">
-					<span class="pa-mark" aria-hidden="true"><span class="dashicons dashicons-chart-bar"></span></span>
-					<div class="pa-brand-text">
-						<h1><?php esc_html_e( 'Reports', 'precision-analytics' ); ?></h1>
-						<p class="pa-tagline"><?php esc_html_e( 'Google Analytics 4 and outgoing clicks — by Precision Analytics', 'precision-analytics' ); ?></p>
-					</div>
-				</div>
-				<span class="pa-version">v<?php echo esc_html( PRECISION_ANALYTICS_VERSION ); ?></span>
-			</div>
-			<hr class="wp-header-end" />
+			<?php Brand::header( __( 'Reports', 'precision-analytics' ), __( 'Google Analytics 4 and outgoing clicks — by Orchard Grove Media', 'precision-analytics' ) ); ?>
 
 			<nav class="pa-tabs" aria-label="<?php esc_attr_e( 'Reports', 'precision-analytics' ); ?>">
 				<?php foreach ( $tabs as $slug => [ $label, $icon ] ) : ?>

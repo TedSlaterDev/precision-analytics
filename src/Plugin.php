@@ -19,6 +19,7 @@ use OrchardGrove\PrecisionAnalytics\Reporting\Reporting;
 use OrchardGrove\PrecisionAnalytics\Reporting\Sync;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
 use OrchardGrove\PrecisionAnalytics\Settings\SettingsPage;
+use OrchardGrove\PrecisionAnalytics\Support\FrontScripts;
 use OrchardGrove\PrecisionAnalytics\Tracking\Events;
 use OrchardGrove\PrecisionAnalytics\Tracking\Tracking;
 
@@ -103,6 +104,9 @@ final class Plugin {
 		}
 
 		if ( is_admin() ) {
+			if ( class_exists( FrontScripts::class ) ) { // Absent mid-upload.
+				FrontScripts::register();
+			}
 			$modules[] = new SettingsPage( $o );
 			if ( class_exists( ReportPage::class ) ) { // Absent mid-upload; never fatal for it.
 				$modules[] = new ReportPage( $o ); // Always available, so past data stays readable when tracking is off.
@@ -135,10 +139,17 @@ final class Plugin {
 			add_action( 'init', $seal );
 		}
 
+		// The scripts printed into pages changed: tell administrators to purge the page cache (none on
+		// a fresh install). By state, on any request, like the seal above.
+		$was = get_option( self::VERSION_OPTION );
+		if ( class_exists( FrontScripts::class ) ) {
+			FrontScripts::check( false === $was );
+		}
+
 		// On version change, keep the sync schedule current (interval may have
 		// changed) and drop the synced report cache (the cron re-warms it within
 		// one interval). Explorer's copies carry the version in their keys.
-		if ( get_option( self::VERSION_OPTION ) !== PRECISION_ANALYTICS_VERSION ) {
+		if ( $was !== PRECISION_ANALYTICS_VERSION ) {
 			update_option( self::VERSION_OPTION, PRECISION_ANALYTICS_VERSION );
 			Sync::reschedule();
 			Cache::clear();

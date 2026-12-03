@@ -7,11 +7,16 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * GTM transport: pushes the custom-dimension parameters (and Consent Mode v2
- * defaults) onto the dataLayer, then prints the Google Tag Manager container.
+ * defaults) onto the dataLayer, then prints the Google Tag Manager container —
+ * from googletagmanager.com, or through a Google tag gateway path on this site
+ * with googletagmanager.com to fall back on (see Gtag).
  */
 final class DataLayer {
 
-	public function __construct( private Consent $consent ) {}
+	/**
+	 * @param string $base Where the container loads from: Gtag::base() (default: googletagmanager.com).
+	 */
+	public function __construct( private Consent $consent, private string $base = Gtag::ORIGIN ) {}
 
 	/**
 	 * @param array<string,string> $params Resolved dimension parameter map.
@@ -32,9 +37,14 @@ final class DataLayer {
 
 		wp_print_inline_script_tag( $js, [ 'id' => 'precision-analytics-datalayer' ] );
 
+		$fallback  = Gtag::ORIGIN === $this->base ? '' : Gtag::ORIGIN;
 		$container = "(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});"
-			. "var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;"
-			. "j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})"
+			. "var dl=l!='dataLayer'?'&l='+l:'';"
+			. 'function a(u,b){var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src=u+"/gtm.js?id="+i+dl;j.id=' . wp_json_encode( Gtag::GTM_SCRIPT_ID ) . ';'
+			// Through a gateway that fails (or answers with something else): Google's own host instead.
+			. 'if(b){var x=function(){j.removeAttribute("id");a(b,"");};j.onerror=x;j.onload=function(){if(!w.google_tag_manager)x();};}'
+			. 'f.parentNode.insertBefore(j,f);}'
+			. 'a(' . wp_json_encode( $this->base ) . ',' . wp_json_encode( $fallback ) . ');})'
 			. '(window,document,"script","dataLayer",' . wp_json_encode( $gtm_id ) . ');';
 		if ( $this->consent->untilGranted() ) {
 			$container = Consent::loaderJs( $container ); // The whole container waits for consent.

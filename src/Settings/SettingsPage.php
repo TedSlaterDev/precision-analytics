@@ -3,11 +3,13 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Settings;
 
+use OrchardGrove\PrecisionAnalytics\Brand;
 use OrchardGrove\PrecisionAnalytics\Clicks\Endpoint;
 use OrchardGrove\PrecisionAnalytics\Clicks\Scope;
 use OrchardGrove\PrecisionAnalytics\Clicks\Store;
 use OrchardGrove\PrecisionAnalytics\Counter\AdBlockStore;
 use OrchardGrove\PrecisionAnalytics\Counter\Counter;
+use OrchardGrove\PrecisionAnalytics\Counter\Health;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Reader\Trending;
@@ -20,6 +22,7 @@ use OrchardGrove\PrecisionAnalytics\Reporting\Reports;
 use OrchardGrove\PrecisionAnalytics\Reporting\ReportsPage;
 use OrchardGrove\PrecisionAnalytics\Reporting\Sync;
 use OrchardGrove\PrecisionAnalytics\Tracking\Dimensions;
+use OrchardGrove\PrecisionAnalytics\Tracking\Gtag;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -88,6 +91,9 @@ final class SettingsPage implements ModuleInterface {
 		add_action( 'admin_post_precision_analytics_oauth_disconnect', [ $this, 'handleOauthDisconnect' ] );
 		add_action( 'wp_ajax_precision_analytics_sa_properties', [ $this, 'handleFindProperties' ] );
 		add_action( 'wp_ajax_' . DimensionCheck::ACTION, [ $this, 'handleDimensionCheck' ] );
+		if ( class_exists( Health::class ) ) { // Absent while an upload is still copying files.
+			add_action( 'wp_ajax_' . Health::ACTION, [ $this, 'handleCounterHealth' ] );
+		}
 		add_action( 'wp_ajax_' . ShortcodeBuilder::ACTION, [ new ShortcodeBuilder( $this->options ), 'handlePreview' ] );
 		add_action( 'admin_post_' . ShortcodeBuilder::IMPORT_ACTION, [ new ShortcodeBuilder( $this->options ), 'handleImport' ] );
 		add_action( 'admin_post_' . ShortcodeBuilder::EXTRA_ACTION, [ new ShortcodeBuilder( $this->options ), 'handleExtra' ] );
@@ -103,7 +109,7 @@ final class SettingsPage implements ModuleInterface {
 		if ( ! empty( $GLOBALS['admin_page_hooks'][ self::REPORTS ] ) ) {
 			$hook = add_submenu_page( self::REPORTS, __( 'Precision Analytics', 'precision-analytics' ), __( 'Settings', 'precision-analytics' ), 'manage_options', self::PAGE, [ $this, 'renderPage' ] );
 		} else {
-			$hook = add_menu_page( __( 'Precision Analytics', 'precision-analytics' ), __( 'Precision Analytics', 'precision-analytics' ), 'manage_options', self::PAGE, [ $this, 'renderPage' ], 'dashicons-chart-area', 80 );
+			$hook = add_menu_page( __( 'Precision Analytics', 'precision-analytics' ), __( 'Precision Analytics', 'precision-analytics' ), 'manage_options', self::PAGE, [ $this, 'renderPage' ], Brand::menuIcon(), 80 );
 			add_submenu_page( self::PAGE, __( 'Precision Analytics', 'precision-analytics' ), __( 'Settings', 'precision-analytics' ), 'manage_options', self::PAGE, [ $this, 'renderPage' ] );
 		}
 		if ( is_string( $hook ) && '' !== $hook ) {
@@ -182,17 +188,7 @@ final class SettingsPage implements ModuleInterface {
 		];
 		?>
 		<div class="wrap pa-settings">
-			<div class="pa-header">
-				<div class="pa-brand">
-					<span class="pa-mark" aria-hidden="true"><span class="dashicons dashicons-chart-area"></span></span>
-					<div class="pa-brand-text">
-						<h1><?php esc_html_e( 'Precision Analytics', 'precision-analytics' ); ?></h1>
-						<p class="pa-tagline"><?php esc_html_e( 'Precise Google Analytics 4 — by Orchard Grove Media', 'precision-analytics' ); ?></p>
-					</div>
-				</div>
-				<span class="pa-version">v<?php echo esc_html( PRECISION_ANALYTICS_VERSION ); ?></span>
-			</div>
-			<hr class="wp-header-end" />
+			<?php Brand::header( __( 'Settings', 'precision-analytics' ), __( 'Precise Google Analytics 4 — by Orchard Grove Media', 'precision-analytics' ) ); ?>
 
 			<?php
 			$this->maybeNotice();
@@ -313,6 +309,7 @@ final class SettingsPage implements ModuleInterface {
 					'gtm'  => __( 'Google Tag Manager (dataLayer)', 'precision-analytics' ),
 				] );
 				$this->inputRow( __( 'GTM container ID', 'precision-analytics' ), 'general.gtm_id', 'text', 'GTM-XXXXXXX', __( 'Used only when Transport is Google Tag Manager.', 'precision-analytics' ) );
+				$this->tagGatewayRows();
 				$this->section( 'pa-exclusions', __( 'Who isn\'t tracked', 'precision-analytics' ), __( 'These visitors are never sent to GA4, and the site view counter skips them too.', 'precision-analytics' ) );
 				$this->checkboxRow( __( 'Logged-in users', 'precision-analytics' ), 'sampling.exclude_logged_in', __( 'Never track logged-in users', 'precision-analytics' ) );
 				$this->rolesRow();
@@ -383,11 +380,12 @@ final class SettingsPage implements ModuleInterface {
 					. esc_html__( 'Each counted view is one request to WordPress. At 1 in 100, a site with a million views a day gets about 10,000 a day — one every nine seconds. Purge the page cache after turning the counter on or changing N: cached pages keep the counter (and rate) they were built with until then.', 'precision-analytics' )
 					. '</div></td></tr>';
 				$this->counterEndpointCheck();
+				$this->counterHealth();
 				$this->help( __( 'Ad blocking', 'precision-analytics' ) );
 				$this->checkboxRow(
 					__( 'Measure ad blocking', 'precision-analytics' ),
 					'counter.adblock',
-					__( 'Each view the counter samples also checks, in the reader\'s browser, whether ads are blocked: whether a bait element is hidden, whether a request to Google\'s ad server is refused, whether the browser is Brave, and whether Google\'s tag loaded. The shares show under Reports → Ad blocking (kept 400 days). Needs the counter on. It adds up to two small requests to Google per sampled view, and the counter\'s request waits up to 2.5 seconds for the checks (it goes at once if the reader leaves sooner). Purge the page cache after turning it on.', 'precision-analytics' )
+					__( 'Each view the counter samples also checks, in the reader\'s browser, whether ads are blocked: whether a bait element is hidden, whether a request to Google\'s ad server is refused, whether the browser is Brave, and whether Google\'s tag loaded. The shares show under Reports → Ad blocking (kept 400 days). Needs the counter on. It adds up to two small requests to Google per sampled view (none while “Load Google’s tag only after consent” is on: then only the bait element shows ad blocking), and the counter\'s request waits up to 2.5 seconds for the checks (it goes at once if the reader leaves sooner). Purge the page cache after turning it on.', 'precision-analytics' )
 				);
 				$this->inputRow(
 					__( 'Compare readers with this cookie', 'precision-analytics' ),
@@ -527,6 +525,55 @@ final class SettingsPage implements ModuleInterface {
 			__( 'Turn the counter on and save, then check that visitors’ views can reach your site.', 'precision-analytics' ),
 			__( '✓ Reachable — views will be counted.', 'precision-analytics' ),
 			__( '✗ Not answering as expected — views may be blocked (a plugin or host limiting the REST API for visitors) or cached. Status:', 'precision-analytics' )
+		);
+	}
+
+	/**
+	 * The counter's health (see Health): its own signs at once; the
+	 * comparison with Google loaded after the page, so the tab never waits
+	 * on Google.
+	 */
+	private function counterHealth(): void {
+		if ( ! $this->options->bool( 'counter.enabled' ) || ! class_exists( Health::class ) || ! CounterStore::exists() ) {
+			return;
+		}
+		echo '<tr><th scope="row">' . esc_html__( 'Counter health', 'precision-analytics' ) . '</th><td>';
+		foreach ( Health::lines( Health::local( $this->options, time() ), time() ) as [ $text, $warn ] ) {
+			echo '<p class="' . ( $warn ? 'pa-warn' : 'description' ) . '">' . esc_html( $text ) . '</p>';
+		}
+		if ( ! ( new Reports( $this->options ) )->isConfigured() ) {
+			echo '<p class="description">' . esc_html__( 'Connect reporting to compare the counter with Google\'s figures.', 'precision-analytics' ) . '</p></td></tr>';
+			return;
+		}
+		echo '<p id="pa-health-google" class="description" role="status">' . esc_html__( 'Comparing yesterday\'s figures with Google\'s…', 'precision-analytics' ) . '</p></td></tr>';
+		$config = [
+			'url'    => admin_url( 'admin-ajax.php' ),
+			'action' => Health::ACTION,
+			'nonce'  => wp_create_nonce( Health::ACTION ),
+			'failed' => __( 'Couldn\'t reach this site to ask Google. Reload the page to try again.', 'precision-analytics' ),
+		];
+		wp_print_inline_script_tag(
+			'(function(){var c=' . wp_json_encode( $config ) . ',p=document.getElementById("pa-health-google");if(!p||!window.fetch)return;'
+			. 'function put(t,w){p.textContent=t;p.className=w?"pa-warn":"description";}'
+			. 'fetch(c.url,{method:"POST",credentials:"same-origin",body:new URLSearchParams({action:c.action,nonce:c.nonce})}).then(function(r){return r.json();})'
+			. '.then(function(j){if(j&&j.success&&j.data&&typeof j.data.text==="string"){put(j.data.text,!!j.data.warn);}else{put(c.failed,true);}})'
+			. '.catch(function(){put(c.failed,true);});})();',
+			[ 'id' => 'precision-analytics-counter-health' ]
+		);
+	}
+
+	/** The counter health card's comparison with Google (admin-ajax). */
+	public function handleCounterHealth(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( [], 403 );
+		}
+		check_ajax_referer( Health::ACTION, 'nonce' );
+		[ $text, $warn ] = Health::google( $this->options );
+		wp_send_json_success(
+			[
+				'text' => $text,
+				'warn' => $warn,
+			]
 		);
 	}
 
@@ -1009,6 +1056,18 @@ JS;
 			}
 		}
 
+		// The Google tag gateway path: one that isn't usable — not one word, or
+		// one WordPress answers on — keeps the stored path and says why.
+		if ( $this->hasNested( $input, 'general.tag_path' ) ) {
+			$raw  = $this->getNested( $input, 'general.tag_path' );
+			$raw  = is_scalar( $raw ) ? trim( (string) $raw ) : '';
+			$path = Gtag::path( $raw );
+			if ( ( '' !== $raw && '' === $path ) || ( '' !== $path && self::pathTaken( $path ) ) ) {
+				$this->setNested( $clean, 'general.tag_path', (string) ( $current['general']['tag_path'] ?? '' ) );
+				self::settingsMessage( 'pa_tag_path', __( 'The Google tag gateway path wasn\'t saved: use one word that nothing on this site uses, such as /metrics.', 'precision-analytics' ), 'error' );
+			}
+		}
+
 		// Exclude-roles checkbox group — validate against real roles.
 		if ( isset( $input['sampling']['exclude_roles'] ) && is_array( $input['sampling']['exclude_roles'] ) ) {
 			$valid  = array_keys( function_exists( 'get_editable_roles' ) ? get_editable_roles() : [] );
@@ -1080,6 +1139,7 @@ JS;
 			'general.transport'                => 'enum:gtag,gtm',
 			'general.gtm_id'                   => 'text',
 			'general.debug_mode'               => 'bool',
+			'general.tag_path'                 => 'tagpath',
 			'sampling.enabled'                 => 'bool',
 			'sampling.rate'                    => 'intrange:0:100',
 			'sampling.exclude_logged_in'       => 'bool',
@@ -1163,6 +1223,7 @@ JS;
 			'textarea' => sanitize_textarea_field( (string) $raw ),
 			'selector' => self::sanitizeSelector( (string) $raw ),
 			'param'    => Dimensions::sanitizeParam( (string) $raw ), // '' = use the default name.
+			'tagpath'  => Gtag::path( (string) $raw ),
 			'bool'     => (bool) $raw,
 			'int'      => (int) $raw,
 			default    => sanitize_text_field( (string) $raw ),
@@ -1449,7 +1510,7 @@ JS;
 		echo '<tr><th scope="row">' . esc_html__( 'Google connection', 'precision-analytics' ) . '</th><td>';
 		if ( $auth->isConnected() ) {
 			$when = $auth->connectedAt();
-			echo '<p><span class="dashicons dashicons-yes-alt" style="color:#5b8c3e" aria-hidden="true"></span> <strong>' . esc_html__( 'Connected', 'precision-analytics' ) . '</strong>';
+			echo '<p><span class="dashicons dashicons-yes-alt" style="color:#355E43" aria-hidden="true"></span> <strong>' . esc_html__( 'Connected', 'precision-analytics' ) . '</strong>';
 			if ( $when > 0 ) {
 				echo ' <span class="description">';
 				/* translators: %s: human-readable time difference. */
@@ -1567,6 +1628,85 @@ JS;
 	}
 
 	// --- Field renderers --------------------------------------------------
+
+	/**
+	 * Google tag gateway: the path Google's tag loads through on this site,
+	 * and a button that asks that path for the tag as a visitor's browser
+	 * would, so a gateway that isn't on yet is caught before it's saved.
+	 */
+	private function tagGatewayRows(): void {
+		$this->section(
+			'pa-gateway',
+			__( 'Google tag gateway', 'precision-analytics' ),
+			__( 'Load Google\'s tag through a path on this site instead of googletagmanager.com, so blockers that stop Google\'s own address no longer keep those readers out of GA4. Turn the gateway on first, in Google\'s tag settings with your CDN (Cloudflare\'s is free), with the same path. Then test the path here and save.', 'precision-analytics' )
+		);
+		echo '<tr><td colspan="2"><div class="pa-inline-notice pa-callout"><strong>' . esc_html__( 'Before you turn it on:', 'precision-analytics' ) . '</strong> '
+			. esc_html__( 'GA4\'s figures rise from that day, as readers whose blockers stopped googletagmanager.com are counted again, and more on some posts than others. Reports, authors\' numbers and anything else reading this GA4 property (other plugins included) see the rise. Start it at the beginning of a reporting or payment period. And if anything reading this property should count only views with ads not blocked (pay per view, a share of ad revenue), leave it off: most of the readers it adds block ads.', 'precision-analytics' )
+			. '</div></td></tr>';
+		$this->inputRow(
+			__( 'Gateway path', 'precision-analytics' ),
+			'general.tag_path',
+			'text',
+			'/metrics',
+			__( 'One word, the same as the gateway\'s, such as /metrics. Blank: Google\'s tag loads from googletagmanager.com. If the path stops answering with Google\'s tag, pages load it from googletagmanager.com instead, so GA4 keeps counting.', 'precision-analytics' )
+		);
+		echo '<tr><th scope="row">' . esc_html__( 'Test the path', 'precision-analytics' ) . '</th><td>';
+		echo '<button type="button" class="button" id="pa-gateway-test">' . esc_html__( 'Test', 'precision-analytics' ) . '</button> ';
+		echo '<span id="pa-gateway-out" class="description" role="status"></span>';
+		echo '<p class="description">' . esc_html__( 'Asks the path in the box for Google\'s tag, as a reader\'s browser would. Nothing is saved or sent to GA4.', 'precision-analytics' ) . '</p></td></tr>';
+		$strings = [
+			'path'      => $this->id( 'general.tag_path' ),
+			'mid'       => $this->id( 'general.measurement_id' ),
+			'gtm'       => $this->id( 'general.gtm_id' ),
+			'transport' => $this->id( 'general.transport' ),
+			'checking'  => __( 'Asking the path…', 'precision-analytics' ),
+			'ok'        => __( '✓ Google\'s tag answers at this path. Save to use it.', 'precision-analytics' ),
+			'none'      => __( '✗ Google\'s tag doesn\'t answer at this path yet. Is the gateway on, with this path?', 'precision-analytics' ),
+			'other'     => __( '✗ Something answers at this path, but not Google\'s tag. Is the gateway on, with this path?', 'precision-analytics' ),
+			'bad'       => __( 'Enter one word, such as /metrics.', 'precision-analytics' ),
+			'noid'      => __( 'Enter the Measurement ID (or, with Tag Manager, the container ID) first.', 'precision-analytics' ),
+			'fail'      => __( '✗ The request failed. A blocker in this browser can do that: try a private window without extensions.', 'precision-analytics' ),
+		];
+		wp_print_inline_script_tag(
+			'(function(){var c=' . wp_json_encode( $strings ) . ',b=document.getElementById("pa-gateway-test"),o=document.getElementById("pa-gateway-out");if(!b||!o||!window.fetch)return;'
+			. 'function v(i){var e=document.getElementById(i);return e?String(e.value).trim():"";}'
+			. 'b.addEventListener("click",function(){var p=v(c.path).replace(/^https?:\/\/[^\/?#]+/i,"").replace(/^\/+|\/+$/g,"");'
+			. 'if(!/^[A-Za-z0-9_-]{1,100}$/.test(p)){o.textContent=c.bad;return;}'
+			. 'var g=v(c.transport)==="gtm",id=g?v(c.gtm):v(c.mid);if(!id){o.textContent=c.noid;return;}'
+			. 'o.textContent=c.checking;'
+			// A redirect (WordPress guessing a post for an unknown address) is not the gateway answering.
+			. 'fetch("/"+p+(g?"/gtm.js?id=":"/gtag/js?id=")+encodeURIComponent(id),{credentials:"omit",cache:"no-store",redirect:"manual"})'
+			. '.then(function(r){if(!r.ok){o.textContent=c.none+(r.status?" (HTTP "+r.status+")":"");return;}'
+			. 'return r.text().then(function(t){o.textContent=/google_tag_(manager|data)/.test(t)?c.ok:c.other;});})'
+			. '.catch(function(){o.textContent=c.fail;});});})();',
+			[ 'id' => 'precision-analytics-gateway-test' ]
+		);
+	}
+
+	/**
+	 * Whether something on this site answers on $path ("/metrics"): a page,
+	 * or a post type's or taxonomy's archive. A gateway would take it over.
+	 */
+	private static function pathTaken( string $path ): bool {
+		$slug = strtolower( substr( $path, 1 ) );
+		if ( function_exists( 'get_page_by_path' ) && null !== get_page_by_path( $slug, 'OBJECT', 'page' ) ) {
+			return true;
+		}
+		$bases = [];
+		foreach ( function_exists( 'get_post_types' ) ? get_post_types( [ 'public' => true ], 'objects' ) : [] as $type ) {
+			$bases[] = is_array( $type->rewrite ?? null ) ? (string) ( $type->rewrite['slug'] ?? '' ) : '';
+			$bases[] = is_string( $type->has_archive ?? null ) ? $type->has_archive : '';
+		}
+		foreach ( function_exists( 'get_taxonomies' ) ? get_taxonomies( [ 'public' => true ], 'objects' ) : [] as $tax ) {
+			$bases[] = is_array( $tax->rewrite ?? null ) ? (string) ( $tax->rewrite['slug'] ?? '' ) : '';
+		}
+		foreach ( $bases as $base ) {
+			if ( '' !== $base && strtolower( strtok( trim( $base, '/' ), '/' ) ?: '' ) === $slug ) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	private function inputRow( string $label, string $path, string $type = 'text', string $placeholder = '', string $help = '' ): void {
 		$id = $this->id( $path );

@@ -236,6 +236,51 @@ final class Store {
 	}
 
 	/**
+	 * Clicks and estimated views per day, for the report's chart. ctr_clicks
+	 * holds only clicks made where views were being counted (see
+	 * markViewDay()), as in the headline click-through rate.
+	 *
+	 * @return array<string,array{clicks:int,ctr_clicks:int,views:int,samples:int}> Y-m-d => totals, oldest first (days with a row only)
+	 */
+	public static function daily( string $from, string $to ): array {
+		global $wpdb;
+		$clicks = self::table();
+		$views  = self::viewsTable();
+		$blank  = [ 'clicks' => 0, 'ctr_clicks' => 0, 'views' => 0, 'samples' => 0 ];
+		$out    = [];
+		$rows   = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"SELECT c.day, SUM(c.clicks) AS clicks, SUM(CASE WHEN v.post_id IS NULL THEN 0 ELSE c.clicks END) AS ctr_clicks FROM {$clicks} c LEFT JOIN {$views} v ON v.day = c.day AND v.post_id = c.post_id WHERE c.day BETWEEN %s AND %s GROUP BY c.day", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$from,
+				$to
+			),
+			ARRAY_A
+		);
+		foreach ( $rows ?: [] as $r ) {
+			$out[ (string) $r['day'] ] = [ 'clicks' => (int) $r['clicks'], 'ctr_clicks' => (int) $r['ctr_clicks'] ] + $blank;
+		}
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare( "SELECT day, SUM(views) AS views, SUM(samples) AS samples FROM {$views} WHERE day BETWEEN %s AND %s GROUP BY day", $from, $to ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			ARRAY_A
+		);
+		foreach ( $rows ?: [] as $r ) {
+			$day         = (string) $r['day'];
+			$out[ $day ] = [ 'views' => (int) $r['views'], 'samples' => (int) $r['samples'] ] + ( $out[ $day ] ?? $blank );
+		}
+		ksort( $out );
+		return $out;
+	}
+
+	/** The first day any click or view was recorded (Y-m-d), or null before the first. */
+	public static function firstDay(): ?string {
+		global $wpdb;
+		$clicks = self::table();
+		$views  = self::viewsTable();
+		$day    = $wpdb->get_var( "SELECT MIN(day) FROM ( SELECT MIN(day) AS day FROM {$clicks} UNION ALL SELECT MIN(day) FROM {$views} ) t" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return is_string( $day ) && '' !== $day ? $day : null;
+	}
+
+	/**
 	 * Daily per-post rows for the posts CSV: every day/post pair with views
 	 * or clicks.
 	 *

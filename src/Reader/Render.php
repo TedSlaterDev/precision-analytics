@@ -111,10 +111,11 @@ final class Render {
 	 * utm_source: added to each link with the story's position
 	 * (website_link_trending → ?utm_source=website_link_trending1).
 	 * offset: places skipped at the top (1: start at the second story, which
-	 * keeps its position, 2); author: "by {name}" under each headline.
+	 * keeps its position, 2); author: "by {name}" under each headline;
+	 * date: the day each story was published, on that line too.
 	 *
 	 * @param array<string,mixed> $atts
-	 * @return array{layout:string,count:int,offset:int,heading:string,window:string,published:int,images:bool,numbers:bool,author:bool,views:string,short:bool,size:string,color:string,utm:string}
+	 * @return array{layout:string,count:int,offset:int,heading:string,window:string,published:int,images:bool,numbers:bool,author:bool,date:bool,views:string,short:bool,size:string,color:string,utm:string}
 	 */
 	public static function boxArgs( array $atts, bool $counts = false, string $window = 'trending', int $published = 0 ): array {
 		$flag   = static function ( mixed $value, bool $default ): bool {
@@ -140,6 +141,7 @@ final class Render {
 			'images'    => ! $plain && $flag( $atts['images'] ?? null, true ),
 			'numbers'   => ! $plain && $flag( $atts['numbers'] ?? null, true ),
 			'author'    => ! $plain && $flag( $atts['author'] ?? null, false ),
+			'date'      => ! $plain && $flag( $atts['date'] ?? null, false ),
 			'views'     => match ( true ) {
 				$plain                                                     => 'none',
 				in_array( $views, [ 'before', 'after' ], true )            => $views,
@@ -180,7 +182,7 @@ final class Render {
 		self::prime( array_values( $picks ), $o['images'], $o['author'] );
 		$items = '';
 		foreach ( $picks as $rank => $id ) {
-			$item = self::item( $id, 'none' === $o['views'] ? null : ( $views[ $id ] ?? 0 ), $o['author'] );
+			$item = self::item( $id, 'none' === $o['views'] ? null : ( $views[ $id ] ?? 0 ), $o['author'], $o['date'] );
 			if ( null !== $item ) {
 				$items                 .= self::itemHtml( $item, $rank, $o );
 				self::$shown[ $key ][] = $id;
@@ -213,9 +215,10 @@ final class Render {
 			. ( '' === $o['utm'] ? '' : ' data-pa-utm="' . esc_attr( $o['utm'] ) . '"' )
 			. ( $o['offset'] > 0 ? ' data-pa-offset="' . esc_attr( (string) $o['offset'] ) . '"' : '' )
 			. ( $o['author'] ? ' data-pa-author' : '' )
+			. ( $o['date'] ? ' data-pa-date' : '' )
 			// A later box of the list (it took the stories after the earlier ones), wherever it ends up on the page.
 			. ( $nth > 1 ? ' data-pa-seq="' . esc_attr( (string) ( $nth - 1 ) ) . '"' : '' );
-		$blank   = [ 'id' => 0, 'title' => '', 'url' => '#', 'image' => null, 'thumb' => null, 'views' => '', 'views_short' => '', 'author' => '' ];
+		$blank   = [ 'id' => 0, 'title' => '', 'url' => '#', 'image' => null, 'thumb' => null, 'views' => '', 'views_short' => '', 'author' => '', 'date' => '', 'date_iso' => '' ];
 
 		if ( 'plain' === $o['layout'] ) {
 			// One line in the theme's own styles — "Trending: <a class="mostpopular-ID"><span class="mostpopular-title">…" —
@@ -371,7 +374,7 @@ final class Render {
 	 *
 	 * @return array{id:int,title:string,url:string,image:?array,thumb:?array,views:?string,views_short:?string,author:?string}|null
 	 */
-	public static function item( int $id, ?int $views = null, bool $author = false ): ?array {
+	public static function item( int $id, ?int $views = null, bool $author = false, bool $date = false ): ?array {
 		$post = get_post( $id );
 		if ( ! $post instanceof \WP_Post || 'publish' !== $post->post_status ) {
 			return null;
@@ -387,6 +390,7 @@ final class Render {
 		 * @param array{image:string,thumb:string} $sizes
 		 */
 		$sizes = (array) apply_filters( 'precision_analytics/trending_image_sizes', [ 'image' => 'medium_large', 'thumb' => 'thumbnail' ] );
+		[ $day, $iso ] = $date ? self::published( $post ) : [ null, null ];
 		return [
 			'id'    => (int) $post->ID,
 			'title' => $title,
@@ -404,7 +408,31 @@ final class Render {
 				self::short( $views )
 			),
 			'author'      => $author ? self::byline( $post ) : null,
+			'date'        => $day,
+			'date_iso'    => $iso,
 		];
+	}
+
+	/**
+	 * The day a story was published, as readers see it (the site's date
+	 * format, Settings → General; filter: precision_analytics/trending_date_format),
+	 * and as an ISO 8601 time for <time datetime> — or two '' without a date.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	private static function published( \WP_Post $post ): array {
+		$ts = get_post_timestamp( $post );
+		if ( false === $ts ) {
+			return [ '', '' ];
+		}
+		/**
+		 * The format of the dates Trending Now boxes show (date="yes"), as PHP's date() takes it.
+		 *
+		 * @param string   $format Default: the site's date format (Settings → General).
+		 * @param \WP_Post $post   The story.
+		 */
+		$format = (string) apply_filters( 'precision_analytics/trending_date_format', (string) get_option( 'date_format', 'F j, Y' ), $post );
+		return [ self::plain( (string) wp_date( '' !== $format ? $format : 'F j, Y', $ts ) ), gmdate( 'c', $ts ) ];
 	}
 
 	/** "by Jane Doe" — the byline readers see (filter: precision_analytics/post_author_name) — or '' without one. */
@@ -442,10 +470,11 @@ final class Render {
 	 * One story's row. Rank numbers lead a row (list, or no images), or sit
 	 * on the image as a chip (cards, strip); a view count goes before the
 	 * headline (inside it) or after it, on its own line; the author, on a
-	 * line of its own after that.
+	 * line of its own after that; then the date, on its own line too (one
+	 * shared line wraps badly in a sidebar).
 	 *
-	 * @param array{id:int,title:string,url:string,image:?array,thumb:?array,views:?string,views_short?:?string,author?:?string} $item
-	 * @param array{layout:string,images:bool,numbers:bool,author:bool,views:string,short:bool}                                   $o
+	 * @param array{id:int,title:string,url:string,image:?array,thumb:?array,views:?string,views_short?:?string,author?:?string,date?:?string,date_iso?:?string} $item
+	 * @param array{layout:string,images:bool,numbers:bool,author:bool,date:bool,views:string,short:bool}                                                         $o
 	 */
 	private static function itemHtml( array $item, int $rank, array $o ): string {
 		$url = self::tracked( (string) $item['url'], $o['utm'], $rank );
@@ -466,13 +495,17 @@ final class Render {
 		$count  = 'none' === $o['views'] ? null : (string) ( $o['short'] ? ( $item['views_short'] ?? '' ) : ( $item['views'] ?? '' ) );
 		$before = null !== $count && 'before' === $o['views'] ? '<span class="pa-trending__views pa-trending__views--before" data-pa-f="views">' . esc_html( $count ) . '</span> ' : '';
 		$after  = null !== $count && 'after' === $o['views'] ? '<span class="pa-trending__views" data-pa-f="views">' . esc_html( $count ) . '</span>' : '';
+		$byline = $o['author'] ? '<span class="pa-trending__author" data-pa-f="author">' . esc_html( (string) ( $item['author'] ?? '' ) ) . '</span>' : '';
+		$iso    = (string) ( $item['date_iso'] ?? '' );
+		$date   = $o['date'] ? '<time class="pa-trending__date" data-pa-f="date"' . ( '' !== $iso ? ' datetime="' . esc_attr( $iso ) . '"' : '' ) . '>' . esc_html( (string) ( $item['date'] ?? '' ) ) . '</time>' : '';
 		return '<li class="pa-trending__item" data-pa-id="' . esc_attr( (string) $item['id'] ) . '">'
 			. $lead
 			. '<a class="pa-trending__link" href="' . esc_url( $url ) . '" data-pa-f="link">'
 			. $media
 			. '<span class="pa-trending__text"><span class="pa-trending__headline">' . $before . '<span data-pa-f="title">' . esc_html( $item['title'] ) . '</span></span>'
 			. $after
-			. ( $o['author'] ? '<span class="pa-trending__author" data-pa-f="author">' . esc_html( (string) ( $item['author'] ?? '' ) ) . '</span>' : '' )
+			. $byline
+			. $date
 			. '</span></a></li>';
 	}
 
@@ -592,7 +625,7 @@ final class Render {
 	 * - refresh each Trending Now box in place, in the order the server printed
 	 *   them (data-pa-seq; a box moved or inserted higher keeps its turn), skipping the
 	 *   current post, the places before its offset and stories an earlier
-	 *   box of the same list showed (with authors, when a box shows them) —
+	 *   box of the same list showed (with authors and dates, when a box shows them) —
 	 *   only when the JSON has that list (the trending one only while fresh)
 	 *   with enough stories to fill every box of it (else they all keep the
 	 *   stories the server picked, which never repeat).
@@ -605,8 +638,8 @@ final class Render {
 			. ( $refresh
 				? 'function go(){var boxes=d.querySelectorAll("[data-pa-box]"),slots=d.querySelectorAll("[data-pa-reading]"),kicks=d.querySelectorAll("[data-pa-kicker]");if(!boxes.length&&!slots.length&&!kicks.length)return;'
 				// The lists the page's boxes show (beyond the Reader tab's trending list), and whether any shows views: one request asks for all of them.
-				. 'var want={},cnt=0,au=0;for(var q=0;q<boxes.length;q++){var sq=boxes[q].getAttribute("data-pa-src");if(sq){want[sq]=1;}if(boxes[q].hasAttribute("data-pa-views")){cnt=1;}if(boxes[q].hasAttribute("data-pa-author")){au=1;}}var ks=Object.keys(want).sort();'
-				. 'var u=e+(e.indexOf("?")<0?"?":"&")+"v="+Math.floor(Date.now()/60000)+(ks.length?"&w="+encodeURIComponent(ks.join(",")):"")+(cnt?"&c=1":"")+(au?"&a=1":"");'
+				. 'var want={},cnt=0,au=0,dt=0;for(var q=0;q<boxes.length;q++){var sq=boxes[q].getAttribute("data-pa-src");if(sq){want[sq]=1;}if(boxes[q].hasAttribute("data-pa-views")){cnt=1;}if(boxes[q].hasAttribute("data-pa-author")){au=1;}if(boxes[q].hasAttribute("data-pa-date")){dt=1;}}var ks=Object.keys(want).sort();'
+				. 'var u=e+(e.indexOf("?")<0?"?":"&")+"v="+Math.floor(Date.now()/60000)+(ks.length?"&w="+encodeURIComponent(ks.join(",")):"")+(cnt?"&c=1":"")+(au?"&a=1":"")+(dt?"&d=1":"");'
 				. 'fetch(u,{credentials:"omit"}).then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j)return;var now=j.now||Date.now()/1000;'
 				. 'if(now-(j.at||0)<=' . Trending::STALE . '){var tr=j.trending||[];for(var k=0;k<kicks.length;k++){var on=tr.indexOf(+kicks[k].getAttribute("data-pa-kicker"))>=0;kicks[k].classList[on?"remove":"add"]("pa-kicker--off");}}'
 				. 'if(j.reading&&now-(j.reading_at||0)<=' . Reading::MAX_AGE . '){for(var i=0;i<slots.length;i++){var s=slots[i],l=j.reading[s.getAttribute("data-pa-reading")];if(l){s.querySelector("[data-pa-reading-text]").textContent=l;s.hidden=false;}}}'
@@ -625,8 +658,8 @@ final class Render {
 				// The plain layout's story is the link itself: class mostpopular-ID, its headline in .mostpopular-title.
 				. 'if(lay==="plain"){li.className="mostpopular-"+it.id;li.setAttribute("href",href);var h=li.querySelector(".mostpopular-title");if(h)h.textContent=it.title;frag.appendChild(li);return;}'
 				. 'li.setAttribute("data-pa-id",it.id);'
-				. 'var a=li.querySelector("[data-pa-f=link]"),t=li.querySelector("[data-pa-f=title]"),r=li.querySelector("[data-pa-f=rank]"),v=li.querySelector("[data-pa-f=views]"),w=li.querySelector("[data-pa-f=author]"),m=li.querySelector("[data-pa-f=img]"),src=it[img];'
-				. 'if(a)a.setAttribute("href",href);if(t)t.textContent=it.title;if(r)r.textContent=p[0];if(v)v.textContent=(box.hasAttribute("data-pa-short")?it.views_short:it.views)||"";if(w)w.textContent=it.author||"";'
+				. 'var a=li.querySelector("[data-pa-f=link]"),t=li.querySelector("[data-pa-f=title]"),r=li.querySelector("[data-pa-f=rank]"),v=li.querySelector("[data-pa-f=views]"),w=li.querySelector("[data-pa-f=author]"),y=li.querySelector("[data-pa-f=date]"),m=li.querySelector("[data-pa-f=img]"),src=it[img];'
+				. 'if(a)a.setAttribute("href",href);if(t)t.textContent=it.title;if(r)r.textContent=p[0];if(v)v.textContent=(box.hasAttribute("data-pa-short")?it.views_short:it.views)||"";if(w)w.textContent=it.author||"";if(y){y.textContent=it.date||"";if(it.date_iso){y.setAttribute("datetime",it.date_iso);}}'
 				. 'if(m){if(src){m.setAttribute("src",src.src);if(src.srcset){m.setAttribute("srcset",src.srcset);}else{m.removeAttribute("srcset");}m.setAttribute("width",src.w);m.setAttribute("height",src.h);m.hidden=false;}else{m.removeAttribute("src");m.removeAttribute("srcset");m.hidden=true;}}'
 				. 'frag.appendChild(li);});list.replaceChildren?list.replaceChildren(frag):(list.innerHTML="",list.appendChild(frag));}'
 				: '' )

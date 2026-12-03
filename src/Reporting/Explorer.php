@@ -636,7 +636,7 @@ final class Explorer {
 						'n' => $fetched['notes'],
 						'o' => ! empty( $fetched['grouped'] ), // Google grouped rows into "(other)": the figure may be short.
 					];
-					set_transient( $this->rangeKey( $path, $start, $end ), $known[ $path ], max( self::KEEP, $fresh ) );
+					set_transient( $this->rangeKey( $path, $start, $end ), $known[ $path ], self::KEEP + $fresh ); // Outlives its freshness by KEEP, so a failed refresh has it to fall back on.
 				}
 			}
 		}
@@ -662,6 +662,106 @@ final class Explorer {
 		$out['fetched'] = $out['views'] ? $oldest : 0;
 		$out['notes']   = array_values( array_unique( $out['notes'] ) );
 		return $out;
+	}
+
+	/**
+	 * Google's most viewed posts of $types from $start to $end (Y-m-d, both
+	 * included, property days): post ID => views, busiest first, up to
+	 * $limit posts, from the 3 × $limit busiest paths (a post's paths added
+	 * together), and the paths behind each. The front page and paths that
+	 * aren't a public post are left out. Kept a day: meant for days already
+	 * over.
+	 *
+	 * @param string[] $types
+	 * @return array{views:array<int,int>,paths:array<int,string[]>,notes:string[],tz:string,error:?WP_Error,stale:bool}
+	 */
+	public function rangePosts( string $start, string $end, int $limit, array $types ): array {
+		$result = $this->remember(
+			'range-top:' . $start . '|' . $end . '|' . $limit,
+			self::SETTLED,
+			function () use ( $start, $end, $limit ) {
+				$response = $this->runReport(
+					[
+						'dateRanges' => [ [ 'startDate' => $start, 'endDate' => $end ] ],
+						'dimensions' => [ [ 'name' => 'pagePath' ] ],
+						'metrics'    => [ self::VIEWS ],
+						'orderBys'   => self::BY_VIEWS,
+						'limit'      => $limit * 3,
+					]
+				);
+				if ( is_wp_error( $response ) ) {
+					return $response;
+				}
+				$rows = array_map( static fn( array $p ): array => [ $p['path'], $p['views'] ], self::pages( $response ) );
+				return [ 'data' => $rows, 'notes' => self::notes( $response ), 'tz' => self::timeZoneOf( $response ) ];
+			}
+		);
+		$out  = [ 'views' => [], 'paths' => [], 'notes' => $result['notes'], 'tz' => $result['tz'], 'error' => $result['error'], 'stale' => $result['stale'] ];
+		$skip = array_filter( [ (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ) ] );
+		foreach ( is_array( $result['data'] ) ? $result['data'] : [] as [ $path, $views ] ) {
+			if ( self::isSkippedPath( (string) $path ) ) {
+				continue;
+			}
+			$post = $this->postForPath( (string) $path );
+			if ( ! $post || in_array( $post->ID, $skip, true ) || ! in_array( $post->post_type, $types, true ) ) {
+				continue;
+			}
+			if ( ! isset( $out['views'][ $post->ID ] ) && count( $out['views'] ) >= $limit ) {
+				continue; // Full: a further path of a post already in still adds to it.
+			}
+			$out['views'][ $post->ID ]   = ( $out['views'][ $post->ID ] ?? 0 ) + (int) $views;
+			$out['paths'][ $post->ID ][] = (string) $path;
+		}
+		arsort( $out['views'] );
+		return $out;
+	}
+
+	/**
+	 * Google's views of these paths, day by day from $start to $end
+	 * (property days): Y-m-d => views, in one batch of up to five requests
+	 * of 200 paths (the first 1,000 paths). Kept a day.
+	 *
+	 * @param string[] $paths
+	 * @return array{data:mixed,notes:string[],fetched:int,tz:string,error:?WP_Error,stale:bool} data: array<string,int>
+	 */
+	public function pathsByDay( array $paths, string $start, string $end ): array {
+		$paths = array_slice( array_values( array_unique( $paths ) ), 0, 1000 );
+		sort( $paths );
+		return $this->remember(
+			'range-days:' . md5( $start . '|' . $end . '|' . implode( "\n", $paths ) ),
+			self::SETTLED,
+			function () use ( $paths, $start, $end ) {
+				if ( ! $paths ) {
+					return [ 'data' => [] ];
+				}
+				$requests = [];
+				foreach ( array_chunk( $paths, 200 ) as $chunk ) {
+					$requests[] = [
+						'dateRanges'      => [ [ 'startDate' => $start, 'endDate' => $end ] ],
+						'dimensions'      => [ [ 'name' => 'date' ] ],
+						'metrics'         => [ self::VIEWS ],
+						'dimensionFilter' => [ 'filter' => [ 'fieldName' => 'pagePath', 'inListFilter' => [ 'values' => $chunk ] ] ],
+						'limit'           => 1000,
+					];
+				}
+				$batch = $this->batch( $requests );
+				if ( is_wp_error( $batch ) ) {
+					return $batch;
+				}
+				$days = [];
+				foreach ( $batch as $response ) {
+					foreach ( is_array( $response['rows'] ?? null ) ? $response['rows'] : [] as $row ) {
+						$day = (string) ( $row['dimensionValues'][0]['value'] ?? '' );
+						if ( 8 === strlen( $day ) && ctype_digit( $day ) ) {
+							$iso          = self::isoDay( $day );
+							$days[ $iso ] = ( $days[ $iso ] ?? 0 ) + (int) ( $row['metricValues'][0]['value'] ?? 0 );
+						}
+					}
+				}
+				ksort( $days );
+				return [ 'data' => $days, 'notes' => self::notes( ...$batch ), 'tz' => self::timeZoneOf( $batch[0] ?? [] ) ];
+			}
+		);
 	}
 
 	/**

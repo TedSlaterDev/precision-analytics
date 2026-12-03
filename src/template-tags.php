@@ -87,7 +87,7 @@ if ( ! function_exists( 'pa_trending_box' ) ) {
 	 * @param array<string,mixed> $args The [pa_trending] options — layout (list|cards|strip|plain),
 	 *                                  count, offset, title, window ('3h'…'30d' or 'all';
 	 *                                  default: the Reader tab's trending list), published (days),
-	 *                                  images, numbers, author, views (no|before|after), short,
+	 *                                  images, numbers, author, date, views (no|before|after), short,
 	 *                                  size, color, utm_source.
 	 */
 	function pa_trending_box( array $args = [] ): void {
@@ -162,8 +162,11 @@ if ( ! function_exists( 'pa_post_views' ) ) {
 	 * processed yet (its live report, then the site view counter), the
 	 * counter standing in where Google came up short or couldn't answer.
 	 * Published posts only, up to 200 at a time; [] while Reporting isn't
-	 * connected. Each post is asked of Google at most once an hour — but it
-	 * is asked, whoever loads the page, so mind who can.
+	 * connected. A post Google couldn't answer for just now is left out if
+	 * it is older than the 35 days the counter keeps (its count would be
+	 * only part of the post's views): treat a missing post as "not known
+	 * yet", not 0. Each post is asked of Google at most once an hour — but
+	 * it is asked, whoever loads the page, so mind who can.
 	 *
 	 *   $views = pa_post_views( wp_list_pluck( $query->posts, 'ID' ) ); // [ post ID => views ]
 	 *
@@ -186,9 +189,11 @@ if ( ! function_exists( 'pa_post_views_between' ) ) {
 	 * made like the Views column's: Google's count over the period, topped
 	 * up with the views it hasn't processed yet when the period runs to
 	 * today, the site view counter standing in where Google came up short or
-	 * couldn't answer (it keeps 35 days). A period ending after today ends
-	 * today. Published posts only, up to 200 at a time; [] while Reporting
-	 * isn't connected, or for dates that aren't dates. Google is asked about
+	 * couldn't answer (it keeps 35 days: for a period reaching back further,
+	 * a post Google couldn't answer for just now is left out — treat it as
+	 * "not known yet", not 0). A period ending after today ends today.
+	 * Published posts only, up to 200 at a time; [] while Reporting isn't
+	 * connected, or for dates that aren't dates. Google is asked about
 	 * each post at most once an hour (once a day for a period that ended a
 	 * few days ago), whoever loads the page, so mind who can.
 	 *
@@ -205,6 +210,58 @@ if ( ! function_exists( 'pa_post_views_between' ) ) {
 		}
 		$period = $column::period( $from, $to );
 		return null === $period ? [] : $column::forTemplate( Plugin::instance()->options(), $post_ids, $period );
+	}
+}
+
+if ( ! function_exists( 'pa_post_views_report' ) ) {
+	/**
+	 * pa_post_views() — or, with $from and $to, pa_post_views_between() —
+	 * for any number of posts, with what a template needs to say how far the
+	 * figures can be trusted. Returns:
+	 *   'views'     post ID => views, the posts that have a figure;
+	 *   'total'     their sum;
+	 *   'missing'   post IDs with no figure on this load (Google couldn't
+	 *               answer just now): not 0 — show the total as incomplete;
+	 *   'estimated' post IDs whose figure is this site's own count, not
+	 *               Google's (mark them, with "≈" say);
+	 *   'stale'     true when some figures are a copy kept from an earlier
+	 *               load because Google didn't answer just now;
+	 *   'as_of'     where Google's figures end (a timestamp; null if unknown);
+	 *   'message'   a plain sentence or two saying the above ('' if nothing).
+	 * Published posts only. Asks Google about 200 posts at a time, each at
+	 * most once an hour, whoever loads the page, so mind who can.
+	 *
+	 *   $report = pa_post_views_report( $ids, '2026-10-01', '2026-10-31' );
+	 *   if ( $report['missing'] ) {
+	 *       echo esc_html( $report['message'] ); // "…reload in a minute or two."
+	 *   } else {
+	 *       echo esc_html( number_format_i18n( $report['total'] ) );
+	 *   }
+	 *
+	 * @param int[]       $post_ids
+	 * @param string|null $from     'Y-m-d' (with $to): views over a period, as pa_post_views_between().
+	 * @param string|null $to       'Y-m-d', the period's last day.
+	 * @return array{views:array<int,int>,total:int,missing:int[],estimated:int[],stale:bool,as_of:?int,message:string}
+	 */
+	function pa_post_views_report( array $post_ids, ?string $from = null, ?string $to = null ): array {
+		$column = \OrchardGrove\PrecisionAnalytics\Reporting\AuthorViews::class;
+		$empty  = [ 'views' => [], 'total' => 0, 'missing' => [], 'estimated' => [], 'stale' => false, 'as_of' => null, 'message' => '' ];
+		if ( ! class_exists( $column ) || ! method_exists( $column, 'report' ) ) {
+			return $empty;
+		}
+		$period = null;
+		if ( null !== $from || null !== $to ) {
+			$period = $column::period( (string) $from, (string) ( $to ?? $from ) );
+			if ( null === $period ) {
+				// No figure for any of them: missing, so a template never shows 0 as a complete total.
+				$ids = array_filter( array_unique( array_map( 'intval', $post_ids ) ), static fn( int $id ): bool => $id > 0 && 'publish' === get_post_status( $id ) );
+				return [
+					'missing' => array_values( $ids ),
+					'message' => __( 'Those dates aren\'t a period with figures yet (use Y-m-d, from no later than today).', 'precision-analytics' ),
+				] + $empty;
+			}
+		}
+		return $column::report( Plugin::instance()->options(), $post_ids, $period );
 	}
 }
 

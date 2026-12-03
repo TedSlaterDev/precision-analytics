@@ -14,7 +14,18 @@
 	var useBlockProps = wp.blockEditor.useBlockProps;
 	var c = wp.components;
 
+	// The Precision Analytics tree (src/Brand.php), in its colours, for the inserter.
+	var tree = el(
+		'svg',
+		{ viewBox: '0 0 400 400', xmlns: 'http://www.w3.org/2000/svg' },
+		el( 'path', { fill: '#355E43', d: 'M116 124c7-50 61-82 112-82 84 0 145 69 145 150 0 53-22 85-60 85-14-53-32-96-65-124-37-39-85-62-132-29' } ),
+		el( 'path', { fill: '#91A87B', d: 'M55 213c17-53 64-80 115-80 65 0 108 56 128 144l-48-2c-42-1-48-22-67-43-35-42-81-48-128-19' } ),
+		el( 'path', { fill: '#D99A47', d: 'M20 302c6-41 42-84 90-86 37-2 64 16 80 42-32 2-48 20-73 30-28 11-48-13-97 14' } ),
+		el( 'path', { fill: '#695032', d: 'M167 281c25-18 45-7 53 17 11-13 28-14 50-12-30 17-38 40 5 66q-54-9-128 2c31-17 47-40 36-60q-6-9-16-13' } )
+	);
+
 	wp.blocks.registerBlockType( 'precision-analytics/popular-posts', {
+		icon: tree,
 		edit: function ( props ) {
 			var a = props.attributes;
 

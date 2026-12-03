@@ -114,7 +114,7 @@ final class ConsentLoaderTest extends TestCase {
 		$js = $this->inline();
 
 		$this->assertSame( [], $this->page( $js, 'none' )['added'] );
-		$this->assertSame( [ [ 'src' => 'https://www.googletagmanager.com/gtm.js?id=GTM-TEST', 'id' => '', 'async' => true ] ], $this->page( $js, 'accept' )['added'] );
+		$this->assertSame( [ [ 'src' => 'https://www.googletagmanager.com/gtm.js?id=GTM-TEST', 'id' => 'precision-analytics-gtm-js', 'async' => true ] ], $this->page( $js, 'accept' )['added'] );
 	}
 
 	public function testNoTagManagerFallbackForBrowsersWithoutScripts(): void {

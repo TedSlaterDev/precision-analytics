@@ -9,6 +9,7 @@ use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
 use OrchardGrove\PrecisionAnalytics\Support\ClientIp;
+use OrchardGrove\PrecisionAnalytics\Support\FrontScripts;
 use WP_Post;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -249,25 +250,60 @@ final class Endpoint {
 		}
 		if ( $recorded ) {
 			$this->tallyAdBlock( $payload, $ua );
+			self::tallyScripts( $payload, $hour );
 		}
 		return $recorded ? 'counted-view' : 'error:db';
 	}
 
 	/**
 	 * A counted view's ad-block checks (its `ab`; see AdBlock), when the
-	 * measurement is on and they are a valid set. Only views the counter
-	 * took, so its caps hold here too.
+	 * measurement is on: a valid set from this version of the checks (its
+	 * `av`), or else AdBlock::UNCHECKED — the reader left before the bait was
+	 * read, or the page was cached before the measurement was on or before an
+	 * update changed the checks. Only views the counter took, so its caps
+	 * hold here too.
 	 *
 	 * @param array<string,mixed> $payload
 	 */
 	private function tallyAdBlock( array $payload, string $ua ): void {
-		if ( ! array_key_exists( 'ab', $payload ) || ! $this->options->bool( 'counter.adblock' ) || ! class_exists( AdBlockStore::class ) || ! class_exists( AdBlock::class ) || ! AdBlock::isValid( $payload['ab'] ) ) {
+		if ( ! $this->options->bool( 'counter.adblock' ) || ! class_exists( AdBlockStore::class ) || ! class_exists( AdBlock::class ) ) {
 			return;
 		}
-		$args = [ wp_date( 'Y-m-d' ), AdBlock::device( $ua ), (int) $payload['ab'] ];
+		$checked = array_key_exists( 'ab', $payload ) && AdBlock::isValid( $payload['ab'] );
+		if ( defined( AdBlock::class . '::UNCHECKED' ) ) {
+			$flags = $checked && AdBlock::isCurrent( $payload['av'] ?? null ) ? (int) $payload['ab'] : AdBlock::UNCHECKED;
+		} elseif ( $checked ) {
+			$flags = (int) $payload['ab']; // An older AdBlock, while an upload is still copying files.
+		} else {
+			return;
+		}
+		$args = [ wp_date( 'Y-m-d' ), AdBlock::device( $ua ), $flags ];
 		if ( ! AdBlockStore::record( ...$args ) && AdBlockStore::repair() ) {
 			AdBlockStore::record( ...$args ); // Table was missing; created it, so retry once.
 		}
+	}
+
+	/**
+	 * While the purge notice shows (see FrontScripts), count this hour's
+	 * counted views by whether their page runs this version of the scripts
+	 * (the beacon's `sv`) or an older one, cached before the update.
+	 *
+	 * @param array<string,mixed> $payload
+	 */
+	private static function tallyScripts( array $payload, int $hour ): void {
+		if ( class_exists( FrontScripts::class ) && FrontScripts::since() > 0 ) {
+			self::bump( 'pa_sv_' . $hour . ( FrontScripts::isCurrent( $payload['sv'] ?? null ) ? '_new' : '_old' ), 3 * 3600 );
+		}
+	}
+
+	/**
+	 * The counted views of the hour starting at $hour, by the scripts their
+	 * page ran — while the purge notice shows (see tallyScripts()).
+	 *
+	 * @return array{current:int,older:int}
+	 */
+	public static function scriptsMix( int $hour ): array {
+		return [ 'current' => self::peek( 'pa_sv_' . $hour . '_new' ), 'older' => self::peek( 'pa_sv_' . $hour . '_old' ) ];
 	}
 
 	/**

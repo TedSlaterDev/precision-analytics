@@ -3,6 +3,9 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\PrecisionAnalytics\Cli;
 
+use OrchardGrove\PrecisionAnalytics\Counter\Counter;
+use OrchardGrove\PrecisionAnalytics\Counter\Health;
+use OrchardGrove\PrecisionAnalytics\Counter\Store as CounterStore;
 use OrchardGrove\PrecisionAnalytics\Reporting\Reports;
 use OrchardGrove\PrecisionAnalytics\Reporting\Sync;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
@@ -35,7 +38,9 @@ final class Commands {
 	}
 
 	/**
-	 * Show the current configuration and last sync time.
+	 * Show the current configuration, the last sync time and, with the site
+	 * view counter on, its health: views counted, the five-minute job, the
+	 * trending list, and yesterday's figures against Google's.
 	 *
 	 * ## EXAMPLES
 	 *     wp precision-analytics status
@@ -59,5 +64,19 @@ final class Commands {
 
 		$next = wp_next_scheduled( Sync::HOOK );
 		\WP_CLI::log( 'Next sync:        ' . ( $next ? wp_date( 'Y-m-d H:i', (int) $next ) : 'not scheduled' ) );
+
+		if ( ! $options->bool( 'counter.enabled' ) ) {
+			\WP_CLI::log( 'View counter:     off' );
+			return;
+		}
+		\WP_CLI::log( 'View counter:     on, 1 in ' . Counter::rate( $options ) );
+		if ( ! class_exists( Health::class ) || ! CounterStore::exists() ) {
+			return;
+		}
+		$lines   = Health::lines( Health::local( $options, time() ), time() );
+		$lines[] = Health::google( $options );
+		foreach ( $lines as [ $text, $warn ] ) {
+			\WP_CLI::log( ( $warn ? 'Warning:          ' : '                  ' ) . $text );
+		}
 	}
 }

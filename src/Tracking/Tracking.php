@@ -56,7 +56,7 @@ final class Tracking implements ModuleInterface {
 
 		if ( 'gtm' === $transport ) {
 			// GTM users map scopes themselves — push everything flat.
-			( new DataLayer( $this->consent ) )->render( $id, array_merge( $scoped['event'], $scoped['user'] ) );
+			$this->dataLayer()->render( $id, array_merge( $scoped['event'], $scoped['user'] ) );
 			$this->renderedGtm = true;
 		} else {
 			( new Gtag( $this->options, $this->consent ) )->render( $id, $scoped['event'], $scoped['user'] );
@@ -69,7 +69,12 @@ final class Tracking implements ModuleInterface {
 		}
 		$id = trim( $this->options->str( 'general.gtm_id' ) );
 		if ( '' !== $id ) {
-			( new DataLayer( $this->consent ) )->renderNoscript( $id );
+			$this->dataLayer()->renderNoscript( $id );
 		}
+	}
+
+	/** Tag Manager's printer, loading the container through the gateway path when there is one. */
+	private function dataLayer(): DataLayer {
+		return new DataLayer( $this->consent, Gtag::base( $this->options ) );
 	}
 }

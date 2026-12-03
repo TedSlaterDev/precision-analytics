@@ -164,7 +164,7 @@ final class Reader implements ModuleInterface {
 	 * window="3h" (1h–30d, or all) published="7" (days; 0 = any time)
 	 * count="5" (up to 25) offset="0" (places skipped at the top)
 	 * layout="list|cards|strip|plain" images="yes" numbers="yes" author="no"
-	 * views="no|before|after" short="no" size="small|medium|large"
+	 * date="no" views="no|before|after" short="no" size="small|medium|large"
 	 * color="text|link" title="Trending Now" (empty: no heading)
 	 * utm_source="" (each link's, ending in its position).
 	 *
@@ -183,7 +183,7 @@ final class Reader implements ModuleInterface {
 	}
 
 	/** The attributes [pa_trending] takes. */
-	public const SHORTCODE_ATTS = [ 'window', 'published', 'count', 'offset', 'layout', 'images', 'numbers', 'author', 'views', 'short', 'size', 'color', 'title', 'utm_source' ];
+	public const SHORTCODE_ATTS = [ 'window', 'published', 'count', 'offset', 'layout', 'images', 'numbers', 'author', 'date', 'views', 'short', 'size', 'color', 'title', 'utm_source' ];
 
 	/** [pa_author_most_read] — on an article: the author's most read this week. */
 	public function shortcodeAuthor(): string {

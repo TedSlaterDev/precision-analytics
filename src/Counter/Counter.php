@@ -11,6 +11,7 @@ use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Reporting\AuthorViews;
 use OrchardGrove\PrecisionAnalytics\Sampling\Sampler;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
+use OrchardGrove\PrecisionAnalytics\Support\FrontScripts;
 use WP_Post;
 
 defined( 'ABSPATH' ) || exit;
@@ -90,14 +91,16 @@ final class Counter implements ModuleInterface {
 	 * prerendered, so a page the reader never opens isn't counted. r is the
 	 * rate the page samples at, because a cached page can outlive a change
 	 * to the setting (see Endpoint::countWeight()); n is a random nonce so no
-	 * two beacons share a cache key on a body-keyed front cache. With
+	 * two beacons share a cache key on a body-keyed front cache; sv is the
+	 * version of the scripts the page was built with (FrontScripts). With
 	 * $adblock (AdBlock::config()), a sampled view runs the ad-block checks
 	 * first and adds what they found as ab (see AdBlock::script()).
 	 *
 	 * @param array{probe:string,cookie:string}|null $adblock
 	 */
 	public static function script( string $endpoint, int $post_id, int $rate, ?array $adblock = null ): string {
-		$body = 'var b={p:' . $post_id . ',pv:1,r:r,n:Math.random().toString(36).slice(2)};'
+		$sv   = class_exists( FrontScripts::class ) ? FrontScripts::VERSION : 0; // Absent mid-upload.
+		$body = 'var b={p:' . $post_id . ',pv:1,r:r,n:Math.random().toString(36).slice(2),sv:' . $sv . '};'
 			. ( null === $adblock ? 's(b);' : AdBlock::script( $adblock ) . '(b,s);' );
 		return '(function(){var r=' . $rate . ',e=' . wp_json_encode( $endpoint ) . ';'
 			. 'function s(o){var d=JSON.stringify(o);'
