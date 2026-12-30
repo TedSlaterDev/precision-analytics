@@ -4,7 +4,7 @@ Tags: google analytics, ga4, analytics, custom dimensions, consent mode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.11.7
+Stable tag: 0.11.9
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -55,7 +55,8 @@ data never passes through anyone else's servers.
   (posts only; the last 6 hours, today, yesterday, 7 or 30 days — views, users and
   engagement, run up to now with Google's live report, or from this site's own
   counter), **Traffic sources** (channels, referrers, devices, countries,
-  over the same ranges), **Outgoing clicks** and **Ad blocking**. Authors get their own numbers: a "Your posts"
+  over the same ranges), **AI readers** (visits sent by ChatGPT, Copilot,
+  Gemini, Perplexity and other AI services), **Outgoing clicks** and **Ad blocking**. Authors get their own numbers: a "Your posts"
   dashboard widget (month to date, or the last 24 hours, 7 or 30 days: the period's new posts
   first, then older posts still being read) and a "Views" column on the Posts
   screen (views since each post was published). Both are kept current with
@@ -371,12 +372,28 @@ Traffic sources opens on the six most recent hours Google has processed (its
 live report has no sources to top them up with); the report names the hours on
 the site's clock and warns when Google has fallen well behind.
 
+= What does AI readers count, and what doesn't it? =
+
+People who clicked through to the site from an answer in an AI service, as
+Google Analytics records them: its "AI Assistant" channel, plus sessions whose
+source is a known AI service that Google files under Referral or gives no
+medium (Microsoft 365 Copilot, Edge's Copilot, Meta AI, "gemini / (not set)").
+It doesn't count AI crawlers fetching pages (they run no JavaScript, so Google
+never sees them; your CDN or server logs do), visits from AI apps that pass on
+no link (Google counts those as Direct), or readers who block Google's tag.
+Clicks from Google's own AI answers (AI Overviews, AI Mode) arrive from
+google.com and count as Organic Search, so they aren't here either. You can
+add sources Google doesn't recognise, or leave out ones counted by mistake,
+under Settings → Reporting. Google can take a day or two to finish a day's
+figures. The comparison uses whole days only: the range's days before today
+against as many days just before them.
+
 = Why are reports limited to this site's hostname? =
 
 A GA4 property also receives hits from other hosts — a staging copy that still
 uses the live Measurement ID, or anyone sending hits. With "Only this site's
 hostname" on (Settings → Reporting; the default), Top posts, Traffic sources,
-authors' numbers and the synced reports count only this site's host (filter:
+AI readers, authors' numbers and the synced reports count only this site's host (filter:
 `precision_analytics/report_hosts`). Live can't be filtered by host. On a
 staging site that shares the live property, turn it off to see live figures.
 
@@ -442,6 +459,38 @@ once, and each network is capped however many browsers it claims to be. No IP
 addresses are stored.
 
 == Changelog ==
+
+= 0.11.9 =
+* New look: Reports and Settings have the new Precision Analytics logo, a
+  ginkgo leaf with a trend chart, and its greens on the tabs, buttons, meters
+  and focus rings. The leaf is also the admin menu's icon and the Popular
+  Posts block's. Nothing changes on your site's pages, and no report's figures
+  change: no cache purge needed.
+
+= 0.11.8 =
+* New Reports tab, **AI readers**: visits that began with a click in an answer
+  from ChatGPT, Copilot, Gemini, Perplexity and other AI services, over the
+  last 7, 30 or 90 days. It shows their number and share of all sessions, a
+  chart of them per day (hover a day for its split by service), a table by
+  service with the sources behind each, and the posts they land on. It counts
+  Google Analytics' "AI Assistant" channel plus AI services it files under
+  Referral. Admin only: nothing changes on the site.
+* AI readers compares the range with the period before it ("+38% on the
+  period before"), in the headline and for each service. Pick a service for
+  its own figures, chart and posts. Under the posts, a line says how much of
+  these readers' visits the list covers and where the rest began.
+* Settings → Reporting → AI readers: "Also count these sources" (an AI
+  service Google doesn't recognise yet) and "Never count these sources" (one
+  counted by mistake, such as a campaign whose name contains "copilot"). One
+  source a line, covering its subdomains, matched as plain text.
+* Report copies are no longer emptied by every plugin update. After this
+  update they are fetched afresh once, then kept across updates unless a
+  report's figures change shape.
+* Tests: the Google tag the plugin prints is now frozen in the test suite,
+  byte for byte, for this release's settings combinations, and a test checks
+  that no other reader-facing script talks to Google Analytics.
+* The clicks-per-day chart now shares its drawing code with the new chart
+  (no visible change).
 
 = 0.11.7 =
 * Reports → Outgoing clicks: a chart of clicks per day for the chosen range,

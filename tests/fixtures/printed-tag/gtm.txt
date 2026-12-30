@@ -1,0 +1,7 @@
+-- wp_head
+INLINE {"id":"precision-analytics-datalayer"}
+window.dataLayer=window.dataLayer||[];window.dataLayer.push({"post_author":"A \"Writer\" \u003Cx\u003E","post_type":"post","primary_category":"News \u0026 Politics","post_id":"123","page_type":"singular","logged_in":"no"});
+INLINE {"id":"precision-analytics-gtm"}
+(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var dl=l!='dataLayer'?'&l='+l:'';function a(u,b){var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src=u+"/gtm.js?id="+i+dl;j.id="precision-analytics-gtm-js";if(b){var x=function(){j.removeAttribute("id");a(b,"");};j.onerror=x;j.onload=function(){if(!w.google_tag_manager)x();};}f.parentNode.insertBefore(j,f);}a("https:\/\/www.googletagmanager.com","");})(window,document,"script","dataLayer","GTM-TEST45");
+-- wp_body_open
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-TEST45" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>-- wp_footer

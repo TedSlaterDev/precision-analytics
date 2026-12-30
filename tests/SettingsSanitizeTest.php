@@ -55,6 +55,20 @@ final class SettingsSanitizeTest extends TestCase {
 		$this->assertContains( Reports::TIME_ZONE_OPTION, $deleted, '…and the remembered property clock (the next reply names it again).' );
 	}
 
+	public function testTheAiSourceListsAreKeptAsCleanPlainLines(): void {
+		$out = $this->page( [] )->sanitize(
+			[
+				'reporting' => [
+					'host_filter' => '1',
+					'ai_also'     => " You.com\r\n\r\npoe.com\r\nyou.com\r\n<script>x</script>\r\n" . str_repeat( 'z', 101 ),
+					'ai_never'    => "copilot-newsletter\n",
+				],
+			]
+		);
+		$this->assertSame( "you.com\npoe.com\n<script>x</script>", $out['reporting']['ai_also'], 'Lower case, no blanks or repeats, no over-long line; markup stays text (escaped on output, matched literally).' );
+		$this->assertSame( 'copilot-newsletter', $out['reporting']['ai_never'] );
+	}
+
 	public function testClicksSettingsAreSanitizedAndKept(): void {
 		$out = $this->page( [] )->sanitize(
 			[

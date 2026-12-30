@@ -486,6 +486,130 @@ under "Google's tag loads".
 - Admin only: `FrontScripts::VERSION` and `AdBlock::VERSION` unchanged, so no
   cache purge.
 
+## 0.11.9 (2026-12-23)
+
+Looks only, admin screens only: the brand kit of 2026-12-23, "The ginkgo leaf
+with a trend chart" (`~/precisionanalytics-site/brand/Precision-Analytics-Brand-Kit/`),
+in place of the "Orchard Signal" look of 0.10.5.
+- `src/Brand.php`: the whole logo as the h1 (`assets/admin/logo.svg`, 296 × 40,
+  a copy of the site's `brand/compact/logo.svg`) with the screen's name after
+  it; the kit's 20 px drawing as the menu icon. `assets/block/edit.js`: the
+  symbol in the block inserter.
+- `assets/admin/admin.css`, the Day palette: ink `#193D37` (headings, buttons,
+  focus, active tab), accent `#38624A` (small text, icons, meters, focus
+  rings), `#122F2A` (hovers), Paper `#F9F6ED` (tints). The kit's gold
+  `#B8821D` stays in the logo. Warning and error colours are WordPress's.
+- Unchanged: the line charts' four series colours (0.11.2, below) are data,
+  not brand; everything readers see (`assets/front/reader.css`, the badge, the
+  boxes, `[pa_views]`) and the printed tag (`tests/fixtures/printed-tag/`).
+- A version change still runs `Plugin::boot()`'s update step once on each site
+  (sync rescheduled, synced report cache refilled by the next cron run).
+
+## 0.11.8 (2026-12-09)
+
+AI readers. A Reports tab (`ai`, after Traffic sources) for visits that began
+with a click in an AI service's answer: how many, their share of all
+sessions, day by day, by service, and the posts they land on. GA4 only, read
+through Explorer's cache like Traffic sources; nothing on the front end.
+
+- `AiSources` (pure): `filter()` is an orGroup of
+  `sessionDefaultChannelGroup` EXACT "AI Assistant" (GA4's channel since May
+  2026) and `sessionSource` PARTIAL_REGEXP `SOURCE_PATTERN`, case ignored. The
+  source half catches AI services GA4 files under Referral
+  (cr.m365copilotapp.svc.cloud.microsoft, edgeservices.bing.com, l.meta.ai) or
+  with no medium ("gemini / (not set)", "perplexity / (not set)"). Anchors keep
+  lookalikes out: `^gemini$` and `gemini\.google`, not gemini.com.
+  `service()` groups sources (ChatGPT, Copilot, Gemini, Perplexity, Claude,
+  Meta AI, Grok, DeepSeek, Mistral, Duck.ai); anything else in GA4's channel
+  keeps its own name. `summarize()` fills every day of the range (0 when
+  none), with each day's all-session count and per-service split; services
+  sorted by sessions, share of AI sessions, their GA4 sources listed;
+  `percent()` reads "<0.01%" for a tiny share.
+- `Explorer::aiReaders( $range )`: `AI_RANGES` 7d / 30d (default) / 90d
+  (`dateRange( '90d' )` = 89daysAgo..today). One batch of four reports: date ×
+  sessionSource (AI filter), sessionSource with sessions, activeUsers, views
+  and TOTAL (AI filter), date with TOTAL (no AI filter: the share's
+  denominator), landingPage (AI filter, top 60). Cached as `ai:<range>` with
+  `ttl()`, keyed and host-filtered like the rest. Today is the property's date
+  (the response's time zone).
+- `Explorer::landingPosts()`: landing paths as posts (merged by post, busiest
+  first), without the front page, the posts page and non-content paths.
+- `Support\LineChart`: the one-line `.pa-trend` chart moved out of
+  `Clicks\ReportPage` (`scale()` was `countScale()`), with the title, tooltips,
+  note and table columns passed in. The clicks chart's output is unchanged.
+- The tab: a headline (sessions · share · users · views), a line on what is
+  counted, the chart (tooltip: sessions, share of the day's sessions, top five
+  services and "Others"; table: AI sessions, all sessions, share), then "By
+  service" (bar = share of AI sessions) beside "Posts they land on" (15).
+- Not counted, by design: AI crawlers (no JavaScript; see the CDN), AI apps
+  that pass no referrer (Direct), clicks from Google's AI Overviews / AI Mode
+  (google / organic: indistinguishable), readers blocking Google's tag. The
+  tab says so.
+- Comparison: the date × source and all-sessions-by-date reports reach back
+  `2N − 2` days (`(2N−2)daysAgo..today`); the totals and landing pages stay
+  on the range. `summarize()` compares the range's whole days
+  (today−(N−1)..today−1) with as many days before them
+  (today−(2N−2)..today−N), today left out of both, for the headline and per
+  service (`before` / `now`); `change()` reads "+38%", "−5%", "0%", or "new"
+  from none.
+- Per service: `?service=<name>` (only a name in the range's list) runs
+  `aiReaders( $range, $only, $name )`, the same four reports narrowed by
+  `sessionSource` inListFilter (case-sensitive) to every source the service
+  had in either period (`every`), so its comparison matches its row's.
+  Cached under its own key. Posts list 50 there (15 on the overview); range
+  links keep the service.
+- Coverage line under the posts: the listed posts' sessions and share of all
+  landing sessions (landingPage TOTAL), then other posts, the front page
+  (and posts page), pages that aren't posts, and sessions past the top 100
+  landing pages. `landingPosts()` returns `posts`, `shown`, `more`, `front`,
+  `other`.
+- Settings → Reporting: `reporting.ai_also` / `reporting.ai_never`
+  (type `sources`: `AiSources::clean()`: trimmed, lower case, printable
+  ASCII, no repeats, ≤ 50 lines of ≤ 100 characters). Each list becomes
+  `(^|\.)(a|b)$` with every punctuation character backslash-escaped, so a line
+  is a literal source or a subdomain of one, never a pattern (RE2 and PCRE
+  read it alike; `counts()` is PHP's reading, for tests). Also = a third
+  branch of the orGroup; never = an andGroup with a notExpression, which
+  beats GA4's channel too. The lists' hash is part of the cache name, so a
+  change shows at once.
+- Views columns hide under 600 px (`pa-hide-sm`); the headline keeps the
+  total.
+- Admin only: `FrontScripts::VERSION` unchanged, so no cache purge.
+
+Report cache key. `Explorer::scope()` used `PRECISION_ANALYTICS_VERSION`, so
+every upload emptied every report copy. It now uses `Explorer::CACHE_VERSION`
+(1). Bump it only when a cached fetch's result changes shape, in the same
+release as that change. The 0.11.8 upload still starts afresh once (the key's
+format changed); later uploads keep the copies.
+
+Frozen tag. `tests/PrintedTagTest.php` renders `Tracking::output()`,
+`bodyNoscript()` and the `Events` footer script for a single post under eight
+settings profiles and compares them with `tests/fixtures/printed-tag/*.txt`.
+The fixtures for main-site, defaults, debug, consent-eea and events are
+byte-identical to 0.10.4's output; consent-until-granted, gtm and
+gtm-until-granted differ from 0.10.4 only by the 0.11.4 loader text, with the
+same single googletagmanager.com load. A second test scans every
+reader-facing PHP class and `assets/front/*.js` outside `src/Tracking` for
+gtag(, dataLayer, Google Analytics hosts and collect paths, and allows
+googletagmanager.com only in the ad-block check's HEAD probe (credentials
+omitted). A deliberate change to the tag means regenerating with
+`PA_WRITE_TAG_FIXTURES=1 vendor/bin/phpunit --filter PrintedTagTest`,
+reading the diff, and a changelog line that says what readers' browsers now
+load.
+
+Review of 0.11.0–0.11.8 (2026-12-09, four lenses, two checkers a finding).
+With the gateway path blank (or any invalid, reserved or pre-0.11.4 value),
+the printed Google tag is byte-identical to 0.10.4's in every transport and
+consent mode but "load after consent", whose loader text changed with the
+same single googletagmanager.com load; the counter and ad-block scripts make
+the same requests and never call gtag() or touch the dataLayer. One finding,
+confirmed, older than this range and left as it is: `remember()` takes its
+one-refresh lock only when there is a copy to show, so with none (the first
+open of a range, after an upload, or after the property's midnight for "day"
+ranges) editors who open the same tab within one fetch each ask Google. That
+has been the design since 0.10.4 (no copy, nothing to show the others); it
+costs a few duplicate admin requests, never a GA4 hit.
+
 ## 0.11.7 (2026-12-02)
 
 Clicks per day. Reports → Outgoing clicks gets a line chart of the range's

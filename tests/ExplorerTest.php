@@ -1042,7 +1042,8 @@ final class ExplorerTest extends TestCase {
 
 	public function testCopiesAreKeyedByVersionAccessAndHosts(): void {
 		$scope = ( new \ReflectionMethod( Explorer::class, 'scope' ) )->invoke( $this->explorer() );
-		$this->assertStringStartsWith( ( defined( 'PRECISION_ANALYTICS_VERSION' ) ? PRECISION_ANALYTICS_VERSION : '' ) . '|', $scope, 'A new version never reads an old shape.' );
+		$this->assertStringStartsWith( 'c' . Explorer::CACHE_VERSION . '|', $scope, 'A new cache shape never reads an old one.' );
+		$this->assertStringNotContainsString( (string) PRECISION_ANALYTICS_VERSION, $scope, 'An update that changes no shape keeps every copy.' );
 
 		$this->explorer()->topPosts( 'today' );
 		$each = count( $this->calls );

@@ -78,6 +78,8 @@ final class Options {
 				'sync_interval'        => 900,                // Seconds between cron syncs.
 				'widget_enabled'       => true,
 				'host_filter'          => true,                // Reports count only this site's hostname.
+				'ai_also'              => '',                  // AI readers: more sources to count, one a line (and their subdomains).
+				'ai_never'             => '',                  // AI readers: sources never to count, one a line.
 			],
 			'clicks'     => [
 				// Outbound-click tracking for selected posts (the Clicks report).

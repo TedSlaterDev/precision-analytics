@@ -1,0 +1,10 @@
+-- wp_head
+SCRIPT {"async":true,"src":"https://www.googletagmanager.com/gtag/js?id=G-TEST123","id":"precision-analytics-gtag-js"}
+INLINE {"id":"precision-analytics-gtag"}
+window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config","G-TEST123",{"post_author":"A \"Writer\" \u003Cx\u003E","post_type":"post","primary_category":"News \u0026 Politics","post_id":"123","page_type":"singular","user_properties":{"logged_in":"no"}});
+-- wp_body_open
+-- wp_footer
+INLINE {"id":"precision-analytics-scroll"}
+(function(){if(typeof gtag!=="function")return;var t0=Date.now(),sent={},marks=[25,50,75,100],busy=0,d=document;function check(){var r=d.documentElement,b=d.body,h=Math.max(r.scrollHeight,r.offsetHeight,b?b.scrollHeight:0,b?b.offsetHeight:0),y=(window.pageYOffset||r.scrollTop||0)+(window.innerHeight||r.clientHeight||0);for(var i=0;i<marks.length;i++){var m=marks[i];if(sent[m]||y<(m===100?h-5:Math.floor(h*m/100)))continue;sent[m]=1;gtag("event","scroll_depth",{percentage:m+"%",scroll_timing:Date.now()-t0,non_interaction:true});}if(sent[100])window.removeEventListener("scroll",on);}function on(){if(busy)return;busy=1;check();setTimeout(function(){busy=0;check();},500);}window.addEventListener("scroll",on,{passive:true});})();
+INLINE {"id":"precision-analytics-events"}
+(function(){if(typeof gtag!=="function")return;var ex=["pdf","zip"],ob=true,dl=true;document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var u;try{u=new URL(a.href,location.href);}catch(_){return;}if(!/^https?:$/.test(u.protocol))return;var seg=u.pathname.split("/").pop()||"",dot=seg.lastIndexOf("."),x=dot>-1?seg.slice(dot+1).toLowerCase():"";if(dl&&x&&ex.indexOf(x)>-1){gtag("event","file_download",{file_name:seg,file_extension:x,link_url:a.href});return;}if(ob&&u.host!==location.host){gtag("event","click",{link_url:a.href,link_domain:u.host,outbound:true});}},true);})();

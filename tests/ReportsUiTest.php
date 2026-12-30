@@ -323,6 +323,127 @@ final class ReportsUiTest extends TestCase {
 		$this->assertStringContainsString( '&lt;b&gt;evil.example&lt;/b&gt; / referral', $html );
 	}
 
+	/**
+	 * AI readers' four reports, told apart by their dimensions; $today is
+	 * GA4's "YYYYMMDD". A request narrowed to one service's sources (its own
+	 * page) gets only those sources' rows.
+	 */
+	private function aiReports( string $today, string $source = 'chatgpt.com' ): void {
+		$yesterday    = gmdate( 'Ymd', strtotime( $today . ' -1 day' ) );
+		$earlier      = gmdate( 'Ymd', strtotime( $today . ' -8 days' ) ); // Before a 7-day range: the comparison only.
+		$this->report = static function ( $request ) use ( $today, $yesterday, $earlier, $source ) {
+			$only = [];
+			foreach ( $request['dimensionFilter']['andGroup']['expressions'] ?? [] as $e ) {
+				$only = $e['filter']['inListFilter']['values'] ?? $only;
+			}
+			$keep = static fn( array $rows, int $at ) => array_values( array_filter( $rows, static fn( $r ) => ! $only || in_array( $r['dimensionValues'][ $at ]['value'], $only, true ) ) );
+			return match ( implode( ',', array_column( $request['dimensions'] ?? [], 'name' ) ) ) {
+				'date,sessionSource' => [ 'rows' => $keep( [ self::row( [ $earlier, $source ], [ 35 ] ), self::row( [ $yesterday, $source ], [ 70 ] ), self::row( [ $today, $source ], [ 10 ] ), self::row( [ $today, 'gemini' ], [ 20 ] ), self::row( [ $earlier, 'gemini' ], [ 4 ] ), self::row( [ $earlier, 'bard.google.com' ], [ 2 ] ) ], 1 ) ],
+				'sessionSource'      => $only
+					? [ 'rows' => $keep( [ self::row( [ 'gemini' ], [ 20, 19, 25 ] ) ], 0 ), 'totals' => [ self::row( [ 'RESERVED_TOTAL' ], [ 20, 19, 25 ] ) ] ]
+					: [ 'rows' => [ self::row( [ $source ], [ 80, 75, 120 ] ), self::row( [ 'gemini' ], [ 20, 19, 25 ] ) ], 'totals' => [ self::row( [ 'RESERVED_TOTAL' ], [ 100, 94, 145 ] ) ] ],
+				'date'               => [ 'rows' => [ self::row( [ $earlier ], [ 90000 ] ), self::row( [ $yesterday ], [ 100000 ] ), self::row( [ $today ], [ 60000 ] ) ] ],
+				'landingPage'        => $only
+					? [ 'rows' => [ self::row( [ '/p6/' ], [ 12, 14 ] ) ], 'totals' => [ self::row( [ 'RESERVED_TOTAL' ], [ 20, 25 ] ) ] ]
+					: [ 'rows' => [ self::row( [ '/p5/' ], [ 40, 60 ] ), self::row( [ '/' ], [ 30, 40 ] ), self::row( [ '/p6/' ], [ 1, 1 ] ), self::row( [ '/category/news/' ], [ 2, 2 ] ) ], 'totals' => [ self::row( [ 'RESERVED_TOTAL' ], [ 100, 145 ] ) ] ],
+				default              => [ 'rows' => [] ],
+			};
+		};
+	}
+
+	public function testAiReadersShowsTheShareTheDaysTheServicesAndThePosts(): void {
+		$_GET = [ 'tab' => 'ai', 'range' => '7d' ];
+		$this->aiReports( gmdate( 'Ymd' ) );
+		$html = $this->html( fn() => $this->page()->render() );
+
+		$this->assertStringContainsString( 'tab=ai" class="pa-tab is-active" aria-current="page"', $html );
+		$this->assertStringContainsString( '<strong>100</strong> sessions from AI services · <strong>0.06%</strong> of all sessions · <strong>94</strong> users · <strong>145</strong> views · <strong title="The last 6 whole days (70 sessions) against the 6 days before them (41). Today, still under way, is left out of both.">+71%</strong> on the period before', $html );
+		$this->assertStringContainsString( 'AI Overviews, AI Mode', $html, 'Says Google\'s own AI answers count as Organic Search.' );
+		$this->assertStringContainsString( '<figcaption class="pa-trend__title">Sessions from AI services per day', $html );
+		$this->assertSame( 7, substr_count( $html, '<g class="pa-trend__day">' ), 'Every day of the 7, five of them without AI sessions; the earlier day only in the comparison.' );
+		$this->assertStringContainsString( "(so far)\n30 sessions from AI services\n0.05% of all sessions\nGemini: 20\nChatGPT: 10</title>", $html );
+		$this->assertStringContainsString( 'pa-trend__sofar', $html );
+		$this->assertStringContainsString( '<span class="pa-bar-label"><a href="https://e.test/wp-admin/admin.php?page=precision-analytics-reports&amp;tab=ai&amp;range=7d&amp;service=ChatGPT">ChatGPT</a></span><span class="pa-ai-sources">chatgpt.com</span>', $html );
+		$this->assertStringContainsString( '<td class="num">80</td><td class="num" title="70 against 35">+100%</td><td class="num pa-hide-sm">120</td>', $html );
+		$this->assertStringContainsString( '<td class="num">20</td><td class="num" title="0 against 6">−100%</td>', $html );
+		$this->assertStringContainsString( '>Post 5</a>', $html );
+		$this->assertStringContainsString( '<td class="num">40</td><td class="num pa-hide-sm">60</td>', $html );
+		$this->assertStringNotContainsString( '/category/news/', $html, 'Pages that aren\'t posts are counted, not listed.' );
+		$this->assertStringContainsString( 'These 2 posts: 41 sessions, 41% of them. The front page: 30. Pages that aren&#039;t posts: 2. Landing pages past Google&#039;s top 100: 27.', $html );
+
+		$landing = $this->requestsFor( 'landingPage' );
+		$this->assertCount( 1, $landing );
+		$filter = (string) wp_json_encode( $landing[0]['dimensionFilter'] );
+		$this->assertStringContainsString( 'AI Assistant', $filter );
+		$this->assertStringContainsString( 'PARTIAL_REGEXP', $filter );
+		$this->assertSame( [ [ 'startDate' => '6daysAgo', 'endDate' => 'today' ] ], $landing[0]['dateRanges'] );
+		$this->assertSame( [ [ 'startDate' => '12daysAgo', 'endDate' => 'today' ] ], $this->requestsFor( 'date' )[0]['dateRanges'], 'Twice the range less today, for the comparison.' );
+		$all = array_values( array_filter( $this->requestsFor( 'date' ), static fn( $r ) => 1 === count( $r['dimensions'] ) ) );
+		$this->assertArrayNotHasKey( 'dimensionFilter', $all[0], 'Every session by day, for the share: no AI filter.' );
+	}
+
+	public function testOneServicesOwnPageNarrowsTheFiguresToItsSources(): void {
+		$_GET = [ 'tab' => 'ai', 'range' => '7d', 'service' => 'Gemini' ];
+		$this->aiReports( gmdate( 'Ymd' ) );
+		$html = $this->html( fn() => $this->page()->render() );
+
+		$this->assertStringContainsString( '<a href="https://e.test/wp-admin/admin.php?page=precision-analytics-reports&amp;tab=ai&amp;range=7d">← All AI services</a>', $html );
+		$this->assertStringContainsString( '<strong>20</strong> sessions from Gemini · ', $html );
+		$this->assertStringContainsString( '<figcaption class="pa-trend__title">Sessions from Gemini per day', $html );
+		$this->assertStringContainsString( '<tr class="is-current"><td><span class="pa-bar-label"><a href="https://e.test/wp-admin/admin.php?page=precision-analytics-reports&amp;tab=ai&amp;range=7d&amp;service=Gemini" aria-current="page">Gemini</a>', $html );
+		$this->assertStringContainsString( '<h3>Posts Gemini readers land on</h3>', $html );
+		$this->assertStringContainsString( '>Post 6</a>', $html );
+		$this->assertStringContainsString( 'range=30d&amp;service=Gemini" class=""', $html, 'The range links keep the service.' );
+
+		$narrowed = array_values( array_filter( $this->requestsFor( 'landingPage' ), static fn( $r ) => isset( $r['dimensionFilter']['andGroup'] ) ) );
+		$this->assertCount( 1, $narrowed, 'One more batch, for the service.' );
+		$this->assertSame( [ 'values' => [ 'gemini', 'bard.google.com' ], 'caseSensitive' => true ], $narrowed[0]['dimensionFilter']['andGroup']['expressions'][1]['filter']['inListFilter'], 'Its sources in the range, and one it had only in the period before (for the comparison).' );
+		$this->assertStringContainsString( '<strong title="The last 6 whole days (0 sessions) against the 6 days before them (6). Today, still under way, is left out of both.">−100%</strong>', $html, 'The same comparison as its row: 0 against 4 + 2.' );
+
+		$_GET['service'] = 'Nope<script>';
+		$this->calls     = [];
+		$html            = $this->html( fn() => $this->page()->render() );
+		$this->assertStringContainsString( 'sessions from AI services', $html, 'A service not in the range: every service.' );
+		$this->assertStringNotContainsString( 'Nope', $html );
+	}
+
+	public function testTheOwnersSourceListsReachGoogleAndTheirOwnCopy(): void {
+		$_GET = [ 'tab' => 'ai', 'range' => '7d' ];
+		$this->aiReports( gmdate( 'Ymd' ) );
+		$this->html( fn() => $this->page()->render() );
+		$this->assertArrayHasKey( 'orGroup', $this->requestsFor( 'landingPage' )[0]['dimensionFilter'] );
+
+		$this->options[ Options::OPTION ]['reporting']['ai_also']  = "you.com\npoe.com";
+		$this->options[ Options::OPTION ]['reporting']['ai_never'] = 'copilot-newsletter';
+		$this->calls = [];
+		$this->html( fn() => $this->page()->render() );
+		$landing = $this->requestsFor( 'landingPage' );
+		$this->assertCount( 1, $landing, 'New lists, new copy: asked again at once.' );
+		$filter = (string) wp_json_encode( $landing[0]['dimensionFilter'] );
+		$this->assertStringContainsString( 'you\\\\.com|poe\\\\.com', $filter );
+		$this->assertStringContainsString( 'notExpression', $filter );
+	}
+
+	public function testAiReadersEscapesSourcesAndKeepsNinetyDays(): void {
+		$_GET = [ 'tab' => 'ai', 'range' => '90d' ];
+		$this->aiReports( gmdate( 'Ymd' ), '<b>chatgpt.evil</b>' );
+		$html = $this->html( fn() => $this->page()->render() );
+		$this->assertStringNotContainsString( '<b>chatgpt', $html );
+		$this->assertStringContainsString( '&lt;b&gt;chatgpt.evil&lt;/b&gt;', $html );
+		$this->assertSame( 90, substr_count( $html, '<g class="pa-trend__day">' ) );
+		$this->assertSame( '89daysAgo', $this->requestsFor( 'landingPage' )[0]['dateRanges'][0]['startDate'] );
+		$this->assertSame( '178daysAgo', $this->requestsFor( 'date' )[0]['dateRanges'][0]['startDate'] );
+	}
+
+	public function testAiReadersWithNoneSaysSo(): void {
+		$_GET         = [ 'tab' => 'ai' ];
+		$this->report = static fn() => [ 'rows' => [] ];
+		$html         = $this->html( fn() => $this->page()->render() );
+		$this->assertStringContainsString( 'range=30d" class="is-active"', $html, '30 days by default.' );
+		$this->assertStringContainsString( 'No sessions from AI services in this range.', $html );
+		$this->assertStringNotContainsString( 'pa-trend', $html );
+	}
+
 	public function testTheLiveTabIsNotOneBigLiveRegion(): void {
 		$_GET = [ 'tab' => 'live' ];
 		$html = $this->html( fn() => $this->page()->render() );
@@ -1231,7 +1352,7 @@ final class ReportsUiTest extends TestCase {
 		$this->assertStringContainsString( 'Post 30<', $html );
 		$this->assertStringNotContainsString( 'Post 31<', $html );
 		$this->assertStringNotContainsString( 'tab=trending', $html );
-		$this->assertSame( 5, substr_count( $html, 'class="pa-tab ' ), 'Live, Top posts, Traffic sources, Outgoing clicks, Ad blocking.' );
+		$this->assertSame( 6, substr_count( $html, 'class="pa-tab ' ), 'Live, Top posts, Traffic sources, AI readers, Outgoing clicks, Ad blocking.' );
 
 		$_GET['tab'] = 'trending';
 		$this->assertStringContainsString( 'aria-current="page">' . "\n\t\t\t\t\t\t" . '<span class="dashicons dashicons-visibility"', $this->html( fn() => $this->page()->render() ), 'An old Trending link opens Live.' );

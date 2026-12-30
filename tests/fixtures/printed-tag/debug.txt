@@ -1,0 +1,6 @@
+-- wp_head
+SCRIPT {"async":true,"src":"https://www.googletagmanager.com/gtag/js?id=G-TEST123","id":"precision-analytics-gtag-js"}
+INLINE {"id":"precision-analytics-gtag"}
+window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config","G-TEST123",{"debug_mode":true,"post_author":"A \"Writer\" \u003Cx\u003E","post_type":"post","primary_category":"News \u0026 Politics","post_id":"123","page_type":"singular","user_properties":{"logged_in":"no"}});
+-- wp_body_open
+-- wp_footer

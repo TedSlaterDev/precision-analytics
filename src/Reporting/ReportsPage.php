@@ -10,13 +10,14 @@ use OrchardGrove\PrecisionAnalytics\Counter\Counter;
 use OrchardGrove\PrecisionAnalytics\Counter\Gap;
 use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Settings\Options;
+use OrchardGrove\PrecisionAnalytics\Support\LineChart;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
  * Precision Analytics → Reports, for editors and up: Live, Top posts,
- * Traffic sources (GA4, via Explorer), Outgoing clicks (this site's own
+ * Traffic sources and AI readers (GA4, via Explorer), Outgoing clicks (this site's own
  * click data) and Ad blocking (the site view counter's checks). The Live tab and the dashboard widget refresh every minute
  * while visible; Explorer keeps Live for 60 seconds and lets one request at
  * a time refresh it, so viewers share three Realtime requests a minute.
@@ -97,6 +98,7 @@ final class ReportsPage implements ModuleInterface {
 			'live'    => [ __( 'Live', 'precision-analytics' ), 'visibility' ],
 			'top'     => [ __( 'Top posts', 'precision-analytics' ), 'star-filled' ],
 			'sources' => [ __( 'Traffic sources', 'precision-analytics' ), 'randomize' ],
+			'ai'      => [ __( 'AI readers', 'precision-analytics' ), 'format-chat' ],
 		];
 		if ( current_user_can( ClicksReport::capability() ) ) {
 			$tabs['clicks'] = [ __( 'Outgoing clicks', 'precision-analytics' ), 'external' ];
@@ -143,6 +145,7 @@ final class ReportsPage implements ModuleInterface {
 				match ( $tab ) {
 					'top'     => $this->renderTop(),
 					'sources' => $this->renderSources(),
+					'ai'      => $this->renderAi(),
 					default   => $this->renderLiveTab(),
 				};
 			}
@@ -550,6 +553,278 @@ final class ReportsPage implements ModuleInterface {
 				. '<td class="num">' . esc_html( number_format_i18n( $row['sessions'] ) ) . '</td><td class="num">' . esc_html( number_format_i18n( $row['users'] ) ) . '</td><td class="num">' . esc_html( number_format_i18n( $row['views'] ) ) . '</td></tr>';
 		}
 		echo '</tbody></table></div>';
+	}
+
+	// --- AI readers -------------------------------------------------------
+
+	/**
+	 * Readers sent by AI services (see AiSources): how many and what share,
+	 * day by day, against the period before, by service, and the posts they
+	 * land on. ?service= narrows the figures to one service (its own page).
+	 */
+	private function renderAi(): void {
+		$labels  = [
+			'7d'  => __( 'Last 7 days', 'precision-analytics' ),
+			'30d' => __( 'Last 30 days', 'precision-analytics' ),
+			'90d' => __( 'Last 90 days', 'precision-analytics' ),
+		];
+		$range   = self::rangeArg( Explorer::AI_RANGES, '30d' );
+		$result  = $this->explorer->aiReaders( $range );
+		$data    = is_array( $result['data'] ) ? $result['data'] : null;
+		$service = null !== $data ? self::aiService( $data ) : null;
+		$shown   = $result;
+
+		echo '<div class="pa-card">';
+		self::rangeNav( 'ai', $labels, $range, null !== $service ? [ 'service' => (string) $service['name'] ] : [] );
+		$this->problem( $result );
+		$this->dayNotes( $range, $result );
+		if ( null !== $data ) {
+			$one = null;
+			if ( null !== $service ) {
+				// Every source it had in either period, so its own comparison matches its row's.
+				$shown = $this->explorer->aiReaders( $range, (array) ( $service['every'] ?? $service['sources'] ), (string) $service['name'] );
+				$this->problem( $shown );
+				$one = is_array( $shown['data'] ) ? $shown['data'] : null;
+			}
+			$this->aiBody( $data, $one, null !== $service ? (string) $service['name'] : '', $range );
+		}
+		$this->foot( $shown );
+		echo '</div>';
+	}
+
+	/**
+	 * The service ?service= names, if it is one of this range's.
+	 *
+	 * @param array<string,mixed> $data
+	 * @return array<string,mixed>|null
+	 */
+	private static function aiService( array $data ): ?array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only navigation.
+		$name = isset( $_GET['service'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['service'] ) ) : '';
+		if ( '' === $name ) {
+			return null;
+		}
+		foreach ( (array) ( $data['services'] ?? [] ) as $row ) {
+			if ( $name === (string) $row['name'] && ! empty( $row['sources'] ) ) {
+				return $row;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * @param array<string,mixed>      $all     AiSources::summarize() for every AI service.
+	 * @param array<string,mixed>|null $one     The same for $service alone (null: not asked, or Google couldn't answer).
+	 * @param string                   $service '' for every service.
+	 */
+	private function aiBody( array $all, ?array $one, string $service, string $range ): void {
+		$data = '' !== $service ? $one : $all;
+		if ( '' !== $service ) {
+			echo '<p class="pa-ai-crumb"><a href="' . esc_url( self::url( 'ai', [ 'range' => $range ] ) ) . '">' . esc_html__( '← All AI services', 'precision-analytics' ) . '</a></p>';
+		}
+		if ( null !== $data ) {
+			$this->aiFigures( $data, $service );
+		}
+
+		echo '<div class="pa-grid pa-grid--two"><div><h3>' . esc_html__( 'By service', 'precision-analytics' ) . '</h3>';
+		$this->aiServices( $all, $service, $range );
+		echo '</div><div>';
+		if ( null !== $data && (int) $data['sessions'] > 0 ) {
+			$this->aiPosts( $data, $service );
+		}
+		echo '</div></div>';
+	}
+
+	/**
+	 * The headline, what is counted, and the chart.
+	 *
+	 * @param array<string,mixed> $data
+	 */
+	private function aiFigures( array $data, string $service ): void {
+		$sessions = (int) $data['sessions'];
+		$users    = (int) $data['users'];
+		echo '<p class="pa-click-total"><strong>' . esc_html( number_format_i18n( $sessions ) ) . '</strong> ' . esc_html(
+			'' !== $service
+				/* translators: %s: an AI service, e.g. ChatGPT. */
+				? sprintf( _n( 'session from %s', 'sessions from %s', $sessions, 'precision-analytics' ), $service )
+				: _n( 'session from AI services', 'sessions from AI services', $sessions, 'precision-analytics' )
+		);
+		if ( $sessions > 0 ) {
+			echo ' · <strong>' . esc_html( AiSources::percent( (int) $data['in_days'], (int) $data['all'] ) ) . '</strong> ' . esc_html__( 'of all sessions', 'precision-analytics' );
+			if ( $users > 0 ) {
+				echo ' · <strong>' . esc_html( number_format_i18n( $users ) ) . '</strong> ' . esc_html( _n( 'user', 'users', $users, 'precision-analytics' ) );
+			}
+			echo ' · <strong>' . esc_html( number_format_i18n( (int) $data['views'] ) ) . '</strong> ' . esc_html( _n( 'view', 'views', (int) $data['views'], 'precision-analytics' ) );
+		}
+		$change = AiSources::change( (int) $data['before']['sessions'], (int) $data['now']['sessions'] );
+		if ( '' !== $change ) {
+			$days = (int) $data['compare_days'];
+			$tip  = sprintf(
+				/* translators: 1: a number of days, 2: sessions in them, 3: sessions in as many days before them. */
+				_n( 'The last whole day (%2$s sessions) against the day before it (%3$s). Today, still under way, is left out of both.', 'The last %1$s whole days (%2$s sessions) against the %1$s days before them (%3$s). Today, still under way, is left out of both.', $days, 'precision-analytics' ),
+				number_format_i18n( $days ),
+				number_format_i18n( (int) $data['now']['sessions'] ),
+				number_format_i18n( (int) $data['before']['sessions'] )
+			);
+			echo ' · <strong title="' . esc_attr( $tip ) . '">' . esc_html( $change ) . '</strong> ' . esc_html__( 'on the period before', 'precision-analytics' ) . '<span class="screen-reader-text"> (' . esc_html( $tip ) . ')</span>';
+		}
+		echo '</p>';
+		if ( '' === $service ) {
+			echo '<p class="description">' . esc_html__( 'Visits that began with a click in an answer from ChatGPT, Copilot, Gemini, Perplexity and other AI services: Google Analytics\' "AI Assistant" channel, plus AI services it files under Referral (adjust the list under Settings → Reporting). A visit from an AI app that passes on no link counts as Direct, and a click from Google\'s own AI answers (AI Overviews, AI Mode) as Organic Search, so neither is here: these are the visits Google can attribute to an AI service.', 'precision-analytics' ) . '</p>';
+		}
+		if ( $sessions <= 0 ) {
+			echo '<p>' . esc_html( '' !== $service ? __( 'No sessions from this service in this range.', 'precision-analytics' ) : __( 'No sessions from AI services in this range.', 'precision-analytics' ) ) . '</p>';
+			return;
+		}
+
+		$today  = (string) $data['today'];
+		$values = [];
+		$tips   = [];
+		$rows   = [];
+		foreach ( (array) $data['days'] as $day => $d ) {
+			$day            = (string) $day;
+			$n              = (int) $d['sessions'];
+			$values[ $day ] = $n;
+			$lines          = [
+				LineChart::dayName( $day, $today ),
+				'' !== $service
+					/* translators: 1: a number of sessions, 2: an AI service. */
+					? sprintf( _n( '%1$s session from %2$s', '%1$s sessions from %2$s', $n, 'precision-analytics' ), number_format_i18n( $n ), $service )
+					/* translators: %s: a number of sessions. */
+					: sprintf( _n( '%s session from AI services', '%s sessions from AI services', $n, 'precision-analytics' ), number_format_i18n( $n ) ),
+				/* translators: %s: a percentage. */
+				sprintf( __( '%s of all sessions', 'precision-analytics' ), AiSources::percent( $n, (int) $d['all'] ) ),
+			];
+			// The split: by service, or (on a service's page) by its sources when it has more than one.
+			$split = '' !== $service ? (array) $d['sources'] : (array) $d['services'];
+			if ( '' === $service || count( (array) ( $data['services'][0]['sources'] ?? [] ) ) > 1 ) {
+				$shown = 0;
+				$rest  = 0;
+				foreach ( $split as $name => $count ) {
+					if ( $shown < 5 ) {
+						/* translators: 1: an AI service or source, 2: a number of sessions. */
+						$lines[] = sprintf( __( '%1$s: %2$s', 'precision-analytics' ), (string) $name, number_format_i18n( (int) $count ) );
+						++$shown;
+					} else {
+						$rest += (int) $count;
+					}
+				}
+				if ( $rest > 0 ) {
+					/* translators: %s: a number of sessions. */
+					$lines[] = sprintf( __( 'Others: %s', 'precision-analytics' ), number_format_i18n( $rest ) );
+				}
+			}
+			$tips[ $day ] = implode( "\n", $lines );
+			$rows[ $day ] = [ number_format_i18n( $n ), number_format_i18n( (int) $d['all'] ), AiSources::percent( $n, (int) $d['all'] ) ];
+		}
+		echo LineChart::render( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- render() escapes.
+			'' !== $service
+				/* translators: %s: an AI service. */
+				? sprintf( __( 'Sessions from %s per day', 'precision-analytics' ), $service )
+				: __( 'Sessions from AI services per day', 'precision-analytics' ),
+			$values,
+			$tips,
+			$today,
+			__( 'Google can take a day or two to finish a day\'s figures, so the latest days may still rise.', 'precision-analytics' ),
+			[ __( 'Day', 'precision-analytics' ), '' !== $service ? $service : __( 'From AI services', 'precision-analytics' ), __( 'All sessions', 'precision-analytics' ), __( 'Share', 'precision-analytics' ) ],
+			$rows
+		);
+	}
+
+	/**
+	 * Every service in the range, each a link to its own figures, with its
+	 * change on the period before.
+	 *
+	 * @param array<string,mixed> $all
+	 */
+	private function aiServices( array $all, string $current, string $range ): void {
+		$services = (array) $all['services'];
+		if ( ! $services ) {
+			echo '<p class="description">' . esc_html__( 'None in this range.', 'precision-analytics' ) . '</p>';
+			return;
+		}
+		echo '<div class="pa-table-wrap"><table class="pa-table"><thead><tr><th scope="col">' . esc_html__( 'Service', 'precision-analytics' ) . '</th><th scope="col" class="num">' . esc_html__( 'Sessions', 'precision-analytics' ) . '</th><th scope="col" class="num">' . esc_html__( 'Change', 'precision-analytics' ) . '</th><th scope="col" class="num pa-hide-sm">' . esc_html__( 'Views', 'precision-analytics' ) . '</th></tr></thead><tbody>';
+		foreach ( $services as $row ) {
+			$name   = (string) $row['name'];
+			$on     = $name === $current;
+			$pct    = round( (float) $row['share'] * 100, 1 );
+			$change = AiSources::change( (int) $row['before'], (int) $row['now'] );
+			$link   = '<a href="' . esc_url( self::url( 'ai', [ 'range' => $range, 'service' => $name ] ) ) . '"' . ( $on ? ' aria-current="page"' : '' ) . '>' . esc_html( $name ) . '</a>';
+			echo '<tr' . ( $on ? ' class="is-current"' : '' ) . '><td><span class="pa-bar-label">' . $link . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $link is escaped above.
+				. '<span class="pa-ai-sources">' . esc_html( implode( ', ', (array) $row['sources'] ) ) . '</span>'
+				. '<span class="pa-bar" title="' . esc_attr( number_format_i18n( $pct, 1 ) . '%' ) . '"><span style="width:' . esc_attr( (string) min( 100, $pct ) ) . '%"></span></span></td>'
+				. '<td class="num">' . esc_html( number_format_i18n( (int) $row['sessions'] ) ) . '</td>'
+				. '<td class="num"' . ( '' !== $change ? ' title="' . esc_attr(
+					sprintf(
+						/* translators: 1: sessions in the last whole days, 2: sessions in as many days before. */
+						__( '%1$s against %2$s', 'precision-analytics' ),
+						number_format_i18n( (int) $row['now'] ),
+						number_format_i18n( (int) $row['before'] )
+					)
+				) . '"' : '' ) . '>' . esc_html( '' !== $change ? $change : '—' ) . '</td>'
+				. '<td class="num pa-hide-sm">' . esc_html( number_format_i18n( (int) $row['views'] ) ) . '</td></tr>';
+		}
+		echo '</tbody></table></div>';
+		echo '<p class="description">' . esc_html__( 'Change: the range\'s whole days against as many days before them. Pick a service for its own figures and posts.', 'precision-analytics' ) . '</p>';
+	}
+
+	/**
+	 * The posts these readers landed on, and what share of their sessions
+	 * the list covers.
+	 *
+	 * @param array<string,mixed> $data
+	 */
+	private function aiPosts( array $data, string $service ): void {
+		echo '<h3>' . esc_html(
+			'' !== $service
+				/* translators: %s: an AI service. */
+				? sprintf( __( 'Posts %s readers land on', 'precision-analytics' ), $service )
+				: __( 'Posts they land on', 'precision-analytics' )
+		) . '</h3>';
+		$landing = $this->explorer->landingPosts( (array) $data['pages'], '' !== $service ? 50 : 15 );
+		$posts   = $landing['posts'];
+		if ( $posts ) {
+			echo '<div class="pa-table-wrap"><table class="pa-table"><thead><tr><th scope="col" class="rank">#</th><th scope="col">' . esc_html__( 'Post', 'precision-analytics' ) . '</th><th scope="col" class="num">' . esc_html__( 'Sessions', 'precision-analytics' ) . '</th><th scope="col" class="num pa-hide-sm">' . esc_html__( 'Views', 'precision-analytics' ) . '</th></tr></thead><tbody>';
+			foreach ( $posts as $i => $row ) {
+				echo '<tr><td class="rank">' . esc_html( (string) ( $i + 1 ) ) . '</td><td>';
+				$this->pageCell( $row );
+				echo '</td><td class="num">' . esc_html( number_format_i18n( (int) $row['sessions'] ) ) . '</td><td class="num pa-hide-sm">' . esc_html( number_format_i18n( (int) $row['views'] ) ) . '</td></tr>';
+			}
+			echo '</tbody></table></div>';
+		}
+
+		// Where the rest began: the list never reads as the whole story.
+		$total  = (int) $data['landing_total'];
+		$beyond = max( 0, $total - (int) array_sum( array_column( (array) $data['pages'], 'sessions' ) ) );
+		$parts  = [];
+		if ( $posts ) {
+			$parts[] = sprintf(
+				/* translators: 1: number of posts listed, 2: their sessions, 3: share of these readers' sessions. */
+				_n( 'This post: %2$s sessions, %3$s of them.', 'These %1$s posts: %2$s sessions, %3$s of them.', count( $posts ), 'precision-analytics' ),
+				number_format_i18n( count( $posts ) ),
+				number_format_i18n( $landing['shown'] ),
+				$total > 0 && $landing['shown'] * 100 < $total ? '<1%' : number_format_i18n( (int) round( 100 * $landing['shown'] / max( 1, $total ) ) ) . '%'
+			);
+		}
+		foreach (
+			[
+				/* translators: %s: a number of sessions. */
+				[ $landing['more'], __( 'Other posts: %s.', 'precision-analytics' ) ],
+				/* translators: %s: a number of sessions. */
+				[ $landing['front'], __( 'The front page: %s.', 'precision-analytics' ) ],
+				/* translators: %s: a number of sessions. */
+				[ $landing['other'], __( 'Pages that aren\'t posts: %s.', 'precision-analytics' ) ],
+				/* translators: %s: a number of sessions. */
+				[ $beyond, __( 'Landing pages past Google\'s top 100: %s.', 'precision-analytics' ) ],
+			] as [ $n, $text ]
+		) {
+			if ( (int) $n > 0 ) {
+				$parts[] = sprintf( $text, number_format_i18n( (int) $n ) );
+			}
+		}
+		if ( $parts ) {
+			echo '<p class="description pa-ai-cover">' . esc_html( implode( ' ', $parts ) ) . '</p>';
+		}
 	}
 
 	// --- Shared pieces ----------------------------------------------------

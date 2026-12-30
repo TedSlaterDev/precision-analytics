@@ -15,6 +15,7 @@ use OrchardGrove\PrecisionAnalytics\ModuleInterface;
 use OrchardGrove\PrecisionAnalytics\Reader\Trending;
 use OrchardGrove\PrecisionAnalytics\Reporting\Auth\OAuthAuth;
 use OrchardGrove\PrecisionAnalytics\Reporting\AdminApiClient;
+use OrchardGrove\PrecisionAnalytics\Reporting\AiSources;
 use OrchardGrove\PrecisionAnalytics\Reporting\Auth\ServiceAccountAuth;
 use OrchardGrove\PrecisionAnalytics\Reporting\Auth\ServiceAccountKey;
 use OrchardGrove\PrecisionAnalytics\Reporting\Cache;
@@ -363,6 +364,13 @@ final class SettingsPage implements ModuleInterface {
 						(string) wp_parse_url( (string) home_url(), PHP_URL_HOST )
 					)
 				);
+				$this->section(
+					'pa-ai-sources',
+					__( 'AI readers', 'precision-analytics' ),
+					__( 'Reports → AI readers counts Google Analytics\' "AI Assistant" channel plus the AI services it files elsewhere (ChatGPT, Copilot, Gemini, Perplexity, Claude, Meta AI, Grok, DeepSeek, Mistral, Duck.ai). Adjust it here: one source a line, as Google Analytics shows it under Session source (for example you.com). A line also covers its subdomains (www.you.com), and is matched as plain text.', 'precision-analytics' )
+				);
+				$this->textareaRow( __( 'Also count these sources', 'precision-analytics' ), 'reporting.ai_also', __( 'AI services Google Analytics doesn\'t recognise yet, such as a new assistant. At most 50 lines.', 'precision-analytics' ), 3 );
+				$this->textareaRow( __( 'Never count these sources', 'precision-analytics' ), 'reporting.ai_never', __( 'Sources counted by mistake, such as one of your own campaigns whose name contains "copilot". These win over everything above, Google\'s channel included.', 'precision-analytics' ), 3 );
 				$this->section( 'pa-counter', __( 'Site view counter', 'precision-analytics' ), __( 'This site\'s own count of post views, kept alongside Google\'s — like WordPress Popular Posts\' view counting. The Views column on All Posts uses it for the hours Google hasn\'t processed yet and its live report wasn\'t checked, and when Google can\'t answer at all.', 'precision-analytics' ) );
 				$this->checkboxRow(
 					__( 'Count views on this site', 'precision-analytics' ),
@@ -1160,6 +1168,8 @@ JS;
 			'reporting.sync_interval'          => 'intrange:300:86400',
 			'reporting.widget_enabled'         => 'bool',
 			'reporting.host_filter'            => 'bool',
+			'reporting.ai_also'                => 'sources',
+			'reporting.ai_never'               => 'sources',
 			'clicks.enabled'                   => 'bool',
 			'clicks.authors'                   => 'text',
 			'clicks.categories'                => 'text',
@@ -1224,6 +1234,7 @@ JS;
 			'selector' => self::sanitizeSelector( (string) $raw ),
 			'param'    => Dimensions::sanitizeParam( (string) $raw ), // '' = use the default name.
 			'tagpath'  => Gtag::path( (string) $raw ),
+			'sources'  => AiSources::clean( (string) $raw ),
 			'bool'     => (bool) $raw,
 			'int'      => (int) $raw,
 			default    => sanitize_text_field( (string) $raw ),
@@ -1510,7 +1521,7 @@ JS;
 		echo '<tr><th scope="row">' . esc_html__( 'Google connection', 'precision-analytics' ) . '</th><td>';
 		if ( $auth->isConnected() ) {
 			$when = $auth->connectedAt();
-			echo '<p><span class="dashicons dashicons-yes-alt" style="color:#355E43" aria-hidden="true"></span> <strong>' . esc_html__( 'Connected', 'precision-analytics' ) . '</strong>';
+			echo '<p><span class="dashicons dashicons-yes-alt" style="color:#38624A" aria-hidden="true"></span> <strong>' . esc_html__( 'Connected', 'precision-analytics' ) . '</strong>';
 			if ( $when > 0 ) {
 				echo ' <span class="description">';
 				/* translators: %s: human-readable time difference. */

@@ -37,7 +37,19 @@ defined( 'ABSPATH' ) || exit;
 final class Explorer {
 
 	public const TOP_RANGES    = [ '6h', 'today', 'yesterday', '7d', '30d' ];
+	/**
+	 * The shape of what remember() keeps. Bump it when a fetch's result
+	 * changes shape (a key added, renamed or read differently), so new code
+	 * never reads an old copy. It is not the plugin version: an update that
+	 * changes no shape keeps every report copy and author figure, so authors
+	 * don't wait on Google again after each upload.
+	 */
+	public const CACHE_VERSION = 1;
+
 	public const SOURCE_RANGES = [ '6h', 'today', 'yesterday', '7d', '30d' ];
+
+	/** The periods of AI readers (30 days is the default). */
+	public const AI_RANGES = [ '7d', '30d', '90d' ];
 
 	/** The "Last 6 hours" range (the default for Top posts and Traffic sources). */
 	public const RECENT_HOURS = 6;
@@ -490,6 +502,113 @@ final class Explorer {
 	}
 
 	/**
+	 * Sessions from AI services for a range (see AI_RANGES and AiSources):
+	 * by day and source, the totals, every session by day (for the share),
+	 * and the pages those readers landed on. Days reach back twice the range
+	 * so the range can be compared with the one before it. One batch of four
+	 * reports. With $only (a service's exact GA4 sources) it is that
+	 * service's figures, cached under the service's own name.
+	 *
+	 * @param string[] $only
+	 */
+	public function aiReaders( string $range, array $only = [], string $service = '' ): array {
+		$range = in_array( $range, self::AI_RANGES, true ) ? $range : '30d';
+		$days  = (int) $range;
+		$also  = AiSources::lines( $this->options->str( 'reporting.ai_also' ) );
+		$never = AiSources::lines( $this->options->str( 'reporting.ai_never' ) );
+		$name  = 'ai:' . $range . ':' . substr( md5( implode( "\n", $also ) . '|' . implode( "\n", $never ) ), 0, 8 )
+			. ( $only ? ':' . substr( md5( $service . '|' . implode( "\n", $only ) ), 0, 8 ) : '' );
+		return $this->remember(
+			$name,
+			self::ttl( $range ),
+			function () use ( $range, $days, $also, $never, $only ) {
+				$dates    = [ self::dateRange( $range ) ];
+				$twice    = [ [ 'startDate' => ( 2 * $days - 2 ) . 'daysAgo', 'endDate' => 'today' ] ];
+				$ai       = AiSources::filter( $also, $never, $only );
+				$sessions = [ 'name' => 'sessions' ];
+				$by       = [ [ 'desc' => true, 'metric' => [ 'metricName' => 'sessions' ] ] ];
+				$batch    = $this->batch(
+					[
+						[ 'dateRanges' => $twice, 'dimensions' => [ [ 'name' => 'date' ], [ 'name' => 'sessionSource' ] ], 'metrics' => [ $sessions ], 'dimensionFilter' => $ai, 'limit' => 25000 ],
+						[ 'dateRanges' => $dates, 'dimensions' => [ [ 'name' => 'sessionSource' ] ], 'metrics' => [ $sessions, [ 'name' => 'activeUsers' ], self::VIEWS ], 'dimensionFilter' => $ai, 'metricAggregations' => [ 'TOTAL' ], 'orderBys' => $by, 'limit' => 250 ],
+						[ 'dateRanges' => $twice, 'dimensions' => [ [ 'name' => 'date' ] ], 'metrics' => [ $sessions ], 'limit' => 400 ],
+						[ 'dateRanges' => $dates, 'dimensions' => [ [ 'name' => 'landingPage' ] ], 'metrics' => [ $sessions, self::VIEWS ], 'dimensionFilter' => $ai, 'metricAggregations' => [ 'TOTAL' ], 'orderBys' => $by, 'limit' => 100 ],
+					]
+				);
+				if ( is_wp_error( $batch ) ) {
+					return $batch;
+				}
+				$tz    = '' !== self::timeZoneOf( $batch[0] ) ? self::timeZoneOf( $batch[0] ) : self::timeZoneOf( $batch[2] );
+				$today = ( new \DateTimeImmutable( '@' . time() ) )->setTimezone( self::zone( $tz ) )->format( 'Y-m-d' );
+				return [
+					'data'  => AiSources::summarize( $batch[0], $batch[1], $batch[2], $batch[3] ?? [], $today, $days ),
+					'notes' => self::notes( ...$batch ),
+					'tz'    => $tz,
+				];
+			},
+			[ 'day' => true ]
+		);
+	}
+
+	/**
+	 * Where readers landed, as posts: each path's post (pages that are the
+	 * same post added together), busiest first, the first $limit of them;
+	 * with how many sessions the rest of the posts had, how many began on
+	 * the front page (or the posts page), and how many on pages that aren't
+	 * posts (archives, searches, "(not set)").
+	 *
+	 * @param array<int,array{path:string,sessions:int,views:int}> $pages
+	 * @return array{posts:array<int,array{path:string,title:string,sessions:int,views:int,post:?WP_Post,url:string}>,shown:int,more:int,front:int,other:int}
+	 */
+	public function landingPosts( array $pages, int $limit ): array {
+		$home  = array_filter( [ (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ) ] );
+		$out   = [];
+		$front = 0;
+		$other = 0;
+		foreach ( $pages as $page ) {
+			$path     = (string) ( $page['path'] ?? '' );
+			$sessions = (int) ( $page['sessions'] ?? 0 );
+			if ( '/' === $path ) {
+				$front += $sessions;
+				continue;
+			}
+			$post = self::isSkippedPath( $path ) ? null : $this->postForPath( $path );
+			if ( ! $post ) {
+				$other += $sessions;
+				continue;
+			}
+			if ( in_array( $post->ID, $home, true ) ) {
+				$front += $sessions;
+				continue;
+			}
+			$key = 'p' . $post->ID;
+			if ( isset( $out[ $key ] ) ) {
+				$out[ $key ]['sessions'] += $sessions;
+				$out[ $key ]['views']    += (int) ( $page['views'] ?? 0 );
+				continue;
+			}
+			$out[ $key ] = [
+				'path'     => $path,
+				'title'    => '',
+				'sessions' => $sessions,
+				'views'    => (int) ( $page['views'] ?? 0 ),
+				'post'     => $post,
+				'url'      => (string) get_permalink( $post ),
+			];
+		}
+		usort( $out, static fn( $a, $b ) => [ $b['sessions'], $b['views'] ] <=> [ $a['sessions'], $a['views'] ] );
+		$posts = array_slice( $out, 0, max( 1, $limit ) );
+		$shown = (int) array_sum( array_column( $posts, 'sessions' ) );
+		return [
+			'posts' => $posts,
+			'shown' => $shown,
+			'more'  => (int) array_sum( array_column( $out, 'sessions' ) ) - $shown,
+			'front' => $front,
+			'other' => $other,
+		];
+	}
+
+	/**
 	 * Views since publication for these posts, by permalink path. Each
 	 * path's count is kept on its own (an hour, and a day as a fallback), so
 	 * a list page only asks Google about paths it hasn't seen lately; posts
@@ -936,6 +1055,7 @@ final class Explorer {
 			'yesterday' => [ 'startDate' => 'yesterday', 'endDate' => 'yesterday' ],
 			'mtd'       => [ 'startDate' => ( new \DateTimeImmutable( '@' . ( $now ?? time() ) ) )->setTimezone( self::zone( $tz ) )->format( 'Y-m-01' ), 'endDate' => 'today' ],
 			'30d'       => [ 'startDate' => '29daysAgo', 'endDate' => 'today' ],
+			'90d'       => [ 'startDate' => '89daysAgo', 'endDate' => 'today' ],
 			default     => [ 'startDate' => '6daysAgo', 'endDate' => 'today' ], // Last 7 days, including today.
 		};
 	}
@@ -1470,8 +1590,7 @@ final class Explorer {
 	}
 
 	private function scope(): string {
-		$version = defined( 'PRECISION_ANALYTICS_VERSION' ) ? (string) PRECISION_ANALYTICS_VERSION : '';
-		return $version . '|' . $this->reports->accessFingerprint() . '|' . implode( ',', $this->reports->reportHosts() );
+		return 'c' . self::CACHE_VERSION . '|' . $this->reports->accessFingerprint() . '|' . implode( ',', $this->reports->reportHosts() );
 	}
 
 	/** The property's calendar day now, "Ymd". */

@@ -120,6 +120,9 @@ final class SettingsTabsTest extends TestCase {
 		$this->assertContains( 'counter.enabled', $reporting );
 		$this->assertContains( 'counter.rate', $reporting, 'The counter\'s rate sits with its switch, apart from GA4 sampling.' );
 		$this->assertNotContains( 'counter.rate', $advanced );
+		$this->assertContains( 'reporting.ai_also', $reporting, 'AI readers\' lists sit with the reports.' );
+		$this->assertContains( 'reporting.ai_never', $reporting );
+		$this->assertStringContainsString( '<tr class="pa-section" id="pa-ai-sources">', $this->tab( 'reporting' ) );
 		$this->assertMatchesRegularExpression( '/name="precision_analytics\[counter\]\[rate\]"[^>]*min="1" max="1000" step="1" required/', $this->tab( 'reporting' ), 'The browser flags a blank or out-of-range rate before saving.' );
 		$this->assertMatchesRegularExpression( '/name="precision_analytics\[clicks\]\[view_sample\]"[^>]*min="0" max="1000"/', $this->tab( 'clicks' ), '0 turns click-tracking views off, so it stays allowed there.' );
 	}

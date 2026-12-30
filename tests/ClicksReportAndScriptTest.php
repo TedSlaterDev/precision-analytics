@@ -210,16 +210,16 @@ final class ClicksReportAndScriptTest extends TestCase {
 	}
 
 	public function testTheChartAxisStepsAreRoundWholeNumbers(): void {
-		$this->assertSame( [ 2500, 500 ], ReportPage::countScale( 2061 ) );
-		$this->assertSame( [ 1250, 250 ], ReportPage::countScale( 1024 ) );
-		$this->assertSame( [ 1000, 200 ], ReportPage::countScale( 999 ) );
-		$this->assertSame( [ 2000, 500 ], ReportPage::countScale( 2000 ), 'A top at the highest day is fine.' );
-		$this->assertSame( [ 12500, 2500 ], ReportPage::countScale( 12000 ) );
-		$this->assertSame( [ 15, 5 ], ReportPage::countScale( 12 ), 'No 2.5 step for a small count.' );
-		$this->assertSame( [ 8, 2 ], ReportPage::countScale( 7 ) );
-		$this->assertSame( [ 3, 1 ], ReportPage::countScale( 3 ) );
-		$this->assertSame( [ 1, 1 ], ReportPage::countScale( 1 ) );
-		$this->assertSame( [ 1, 1 ], ReportPage::countScale( 0 ) );
+		$this->assertSame( [ 2500, 500 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 2061 ) );
+		$this->assertSame( [ 1250, 250 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 1024 ) );
+		$this->assertSame( [ 1000, 200 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 999 ) );
+		$this->assertSame( [ 2000, 500 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 2000 ), 'A top at the highest day is fine.' );
+		$this->assertSame( [ 12500, 2500 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 12000 ) );
+		$this->assertSame( [ 15, 5 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 12 ), 'No 2.5 step for a small count.' );
+		$this->assertSame( [ 8, 2 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 7 ) );
+		$this->assertSame( [ 3, 1 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 3 ) );
+		$this->assertSame( [ 1, 1 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 1 ) );
+		$this->assertSame( [ 1, 1 ], \OrchardGrove\PrecisionAnalytics\Support\LineChart::scale( 0 ) );
 	}
 
 	public function testEveryDayOfTheRangeIsThereWithOrWithoutFigures(): void {

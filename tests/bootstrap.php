@@ -44,6 +44,7 @@ if ( ! class_exists( 'WP_Term' ) ) {
 	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound
 	class WP_Term {
 		public int $term_id    = 0;
+		public string $name     = '';
 		public string $taxonomy = 'category';
 		public string $slug     = '';
 	}
